@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { draw2D, to2D } from '../src/screen.js';
+
+const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} vs ${b}`);
+const p=(x,y)=>({x,y,visibility:1});
+function frame(time, arm=0, dx=0, dy=0) {
+  const points=[];
+  points[8]=p(-12,-38);
+  points[7]=p(12,-38);
+  points[11]=p(38,0);
+  points[12]=p(-38,0);
+  points[13]=p(38+58*Math.cos(arm),58*Math.sin(arm));
+  points[14]=p(-96,0);
+  points[15]=p(points[13].x+52,points[13].y);
+  points[16]=p(-148,0);
+  points[23]=p(18,100);
+  points[24]=p(-18,100);
+  points[25]=p(18,185);
+  points[26]=p(-18,185);
+  points[27]=p(18,265);
+  points[28]=p(-18,265);
+  points[29]=p(18,280);
+  points[30]=p(-18,280);
+  points[31]=p(45,280);
+  points[32]=p(-45,280);
+  const leftXY=[p(points[15].x,points[15].y)];
+  for(let f=0;f<5;f++)
+    for(let i=1;i<=4;i++) leftXY.push(p(points[15].x+i*4,points[15].y+f-2));
+  for(const a of [points,leftXY]) a.forEach(pt=>{pt.x+=dx;pt.y+=dy});
+  return {time,points,leftXY};
+}
+
+const t=frame(0);
+const hidden=frame(.3);
+hidden.points[13].visibility=0;
+const end=frame(.6,Math.PI/2,120,-80);
+end.leftXY[7].y+=4;
+const solution={face:{channels:{jawOpen:[0,.2,.4],eyeBlinkRight:[0,1,0]}}};
+const clip=to2D([t,hidden,end],solution,{smoothing:0,travel:true});
+assert.equal(clip.version,1);
+assert.equal(clip.duration,.6);
+for(const value of Object.values(clip.frames[0].angles)) approx(value,0);
+approx(clip.frames[1].angles.LeftArm,Math.PI/4);
+approx(clip.frames[2].angles.LeftForeArm,-Math.PI/2);
+approx(clip.frames[2].angles.LeftHandIndex2,Math.PI/4);
+approx(clip.frames[2].root[0],1.2);
+approx(clip.frames[2].root[1],-.8);
+assert.equal(clip.frames[2].face.jawOpen,.4);
+assert.ok(!('RightHandIndex1' in clip.frames[0].angles));
+assert.ok(to2D([t,end],solution,{smoothing:1}).frames[1].angles.LeftArm<Math.PI/2);
+const arc=to2D([frame(0,3),{time:.2},frame(.4,-3)],null,{smoothing:0});
+approx(Math.abs(arc.frames[1].angles.LeftArm),Math.PI);
+assert.deepEqual(arc.frames[1].root,[0,0]);
+const solo=to2D([{time:0}],{face:{channels:{jawOpen:[1]}}});
+assert.deepEqual(solo.frames[0],{time:0,angles:{},root:[0,0],face:{jawOpen:1}});
+const operations=[];
+const ctx=new Proxy({}, {get:(_,key)=>(...args)=>operations.push([key,...args])});
+const canvas={width:500,height:640,getContext:()=>ctx};
+draw2D(canvas,null);
+draw2D(canvas,clip.frames[1]);
+assert.equal(operations.filter(([k])=>k==='save').length,operations.filter(([k])=>k==='restore').length);
+assert.ok(operations.every(row=>row.slice(1).every(Number.isFinite)));
+console.log('2D projection, occlusion, face and drawing tests passed');

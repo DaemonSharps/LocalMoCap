@@ -22,7 +22,8 @@
 <header>
   <svg class="logo" viewBox="0 0 36 36"><path d="M4 26 12 10l12 16 8-16M4 26h20"/><circle cx="12" cy="10" r="3.3"/><circle cx="24" cy="26" r="3.3"/><circle cx="4" cy="26" r="2"/><circle cx="32" cy="10" r="2"/></svg>
   <b>Local<span>MoCap</span></b>
-  <small>0.1</small>
+  <small>0.2</small>
+  <output id="engine" title="Режим MediaPipe"></output>
   <div class="local"><i></i>Локальная обработка</div>
   <button id="info"><svg><use href="#help"/></svg>Справка</button>
 </header>
@@ -45,14 +46,24 @@
       </div>
     </article>
     <article>
-      <h2><svg><use href="#cube"/></svg>3D-просмотр
+      <h2><svg><use href="#cube"/></svg><div class="modes">
+          <button id="mode3" aria-pressed="true">3D</button>
+          <button id="mode2" aria-pressed="false">2D</button>
+        </div>
         <button id="display" class="minor" title="Показать или скрыть кости" aria-pressed="false">Скелет</button>
         <button class="minor" id="home" aria-label="Сбросить камеру" title="Сбросить камеру"><svg><use href="#reset"/></svg></button>
       </h2>
-      <div id="view"><div id="stage"></div>
+      <div id="view"><div id="stage"></div><canvas id="flat" hidden></canvas>
         <div class="caption" id="hint">Вращайте мышью · Колесо для масштаба</div>
       </div>
     </article>
+  </div>
+  <div class="actorBar">
+    <svg><use href="#cube"/></svg>
+    <div><b id="actorTitle">Встроенный манекен</b><p id="actorInfo">65 костей · 8 каналов мимики</p></div>
+    <input id="character" type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden>
+    <button id="addActor"><svg><use href="#plus"/></svg>Персонаж</button>
+    <button class="minor" id="removeActor" title="Вернуться к манекену" hidden>✕</button>
   </div>
   <div class="transport">
     <button id="play" aria-label="Воспроизведение или пауза" disabled><svg><use href="#playIcon"/></svg></button>
@@ -62,36 +73,79 @@
   </div>
 </section>
 <aside>
-  <h2><svg><use href="#tune"/></svg>Настройки захвата</h2>
-  <div class="panel">
+  <nav><button id="captureTab" aria-pressed="true"><svg><use href="#tune"/></svg>Захват</button>
+    <button id="layerTab" aria-pressed="false">Наложение</button></nav>
+  <div class="panel" id="capturePanel">
+    <label>Расчёт<select id="device">
+      <option value="auto">Авто · GPU</option><option value="GPU">GPU · WebGL</option><option value="CPU">CPU</option>
+    </select></label>
     <div>Частота анализа <small>FPS</small></div>
     <div class="rates" id="rates" role="group" aria-label="Частота анализа">
       <button>12</button><button aria-pressed="true">24</button><button>30</button><button>60</button>
     </div>
     <label>Пальцы обеих рук<input type="checkbox" class="switch" id="fingers" checked></label>
+    <label>Мимика<input type="checkbox" class="switch" id="face" checked></label>
+    <label>Цветные метки<input type="checkbox" class="switch" id="tape"></label>
+    <div id="colors" hidden>
+      <label>Слева<input type="color" id="leftTape" value="#ff0099"></label>
+      <label>Справа<input type="color" id="rightTape" value="#00ffff"></label>
+    </div>
     <label>Перемещение таза<input type="checkbox" class="switch" id="travel"></label>
     <label title="Отключите для прыжков и движений в воздухе">Опора на пол<input type="checkbox" class="switch" id="ground" checked></label>
     <label for="smooth">Сглаживание <output id="value">35%</output></label>
     <input type="range" id="smooth" min="0" max="100" value="35">
   </div>
+  <div class="panel" id="layerPanel" hidden>
+    <div id="noActor">
+      <strong>Привяжите персонажа</strong>
+      <p>Выберите GLB со скелетом или glTF вместе с его файлами .bin и текстурами. Можно загрузить модель до или после захвата.</p>
+      <button id="chooseActor">Выбрать GLB / glTF</button>
+      <p>Для Godot Skeleton2D скачайте JSON. Пример с анимацией лица — в папке tools/godot2d.</p>
+    </div>
+    <div id="actorOptions" hidden>
+      <label for="base">Базовая анимация</label><select id="base"></select>
+      <label for="mask">Применить захват</label>
+      <select id="mask">
+        <option value="all">Всё тело и лицо</option><option value="upper">Верх тела и лицо</option>
+        <option value="hands">Только кисти</option><option value="face">Только мимика</option>
+      </select>
+      <label for="weight">Влияние захвата<output id="weightOut">100%</output></label>
+      <input id="weight" type="range" min="0" max="100" value="100">
+      <button id="editMap">Привязка костей и лица</button>
+      <p id="layerInfo"></p>
+    </div>
+  </div>
   <div class="bottom">
     <p id="status" role="status">Выберите видео с одним человеком. Для лучшего результата снимайте в полный рост.</p>
     <progress id="progress" max="1" value="0" hidden></progress>
     <button class="primary" id="run" disabled><svg><use href="#scan"/></svg><span>Начать захват</span></button>
-    <button id="export" disabled><svg><use href="#download"/></svg>Скачать GLB</button>
+    <div class="downloads"><button id="export" disabled title="Скачать 3D-анимацию"><svg><use href="#download"/></svg>GLB</button>
+      <button id="json" disabled title="Скачать 2D-анимацию и все коэффициенты лица"><svg><use href="#download"/></svg>2D JSON</button>
+    </div>
   </div>
 </aside>
 </main>
+<dialog id="mapping">
+  <form method="dialog"><button aria-label="Закрыть">✕</button></form>
+  <h3>Привязки персонажа</h3>
+  <p>Слева — каналы видео, справа — кости и морфы персонажа. Пустое поле оставляет исходную анимацию.</p>
+  <div id="pairs"></div>
+  <div class="mapButtons"><button id="autoMap">По именам</button><button class="primary" id="applyMap">Применить</button></div>
+  <p id="mapError" role="alert"></p>
+</dialog>
 <dialog id="guide">
   <form method="dialog"><button aria-label="Закрыть">✕</button></form>
   <h3>Как записать движение</h3>
   <p>Выберите готовое видео. Рекомендуем MP4 (H.264), 1080p и неподвижную камеру. Для начала возьмите 5–10 секунд. Держите в кадре ступни и кисти. Для точных жестов снимайте руки крупнее.</p>
-  <p>Укажите частоту анализа до захвата. Чем она выше, тем дольше расчёт. Для пробы достаточно 12 FPS. Модели MediaPipe работают на процессоре, данные остаются в браузере.</p>
+  <p>Укажите частоту анализа до захвата. Чем она выше, тем дольше расчёт. Для пробы достаточно 12 FPS. Режим «Авто» предпочитает GPU и при ошибке повторяет расчёт на CPU. В режиме «GPU · WebGL» автоматический переход на CPU отключён. Устройство выбирает браузер. Наведите мышь на индикатор вверху, чтобы увидеть адаптер. Видео остаётся на компьютере.</p>
   <p>Нажмите «Начать захват». После расчёта нажмите пробел для просмотра. Кнопка «Скелет» включает кости поверх модели. Правая кнопка мыши сдвигает камеру.</p>
   <p>Сглаживание и перемещение можно менять после захвата. Перемещение таза оценивается по горизонтали и вертикали в кадре. «Опора на пол» заменяет вертикальное смещение так, чтобы нижняя стопа касалась пола. Для прыжков отключите эту опцию и включите перемещение таза. Глубина движений конечностей приблизительная. Пропущенные положения интерполируются, при долгой потере кисти пальцы расслабляются.</p>
-  <p>Скачайте GLB для Godot или Three.js. Для Unreal используйте конвертер Blender из папки tools. Перенос на другого персонажа требует сопоставления костей.</p>
+  <p>Цветные метки уточняют положение видимых суставов. Наклейте яркие матовые полоски на запястья, локти, колени и щиколотки. Выберите разные цвета для своей левой и правой стороны. Снимайте без зеркального отражения.</p>
+  <p>Для мимики лицо должно быть видно достаточно крупно. Движения глаз и рта записываются как коэффициенты. Для своего GLB нужны соответствующие морфы лица. Их можно назначить вручную в «Наложении».</p>
+  <p>Добавьте персонажа, выберите базовый клип и часть тела. Ползунок меняет долю захвата в выбранных каналах. Новый клип длится столько же, сколько видео. Если исходное движение короче, последняя поза удерживается. Сохраняются и исходные клипы.</p>
+  <p>GLB содержит 3D-персонажа. Для Unreal можно преобразовать одноклиповый манекен через Blender. 2D JSON содержит исходное движение и все записанные каналы лица для Godot. Параметры наложения GLB к нему не применяются.</p>
   <details><summary>Компоненты и лицензии</summary>
-  <p>Three.js · MediaPipe Tasks Vision · Pose Landmarker Full · Hand Landmarker</p><pre><!--LICENSES--></pre></details>
+  <p>Three.js · MediaPipe Tasks Vision · Pose Landmarker Full · Hand Landmarker · Face Landmarker</p><pre><!--LICENSES--></pre></details>
 </dialog>
 <script id="assets" type="application/json">/*DATA*/</script>
 <script>/*JS*/</script></body></html>

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 const models = {
+  face: ['face_landmarker/face_landmarker', '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'],
   pose: ['pose_landmarker/pose_landmarker_full', '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1'],
   hand: ['hand_landmarker/hand_landmarker', 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1']
 };

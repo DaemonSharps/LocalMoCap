@@ -1,10 +1,11 @@
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {makeRig} from './rig.js';
 import {makeModel} from './export.js';
 
 export function preview(stage) {
-  const renderer = new T.WebGLRenderer({antialias:true,alpha:true});
+  const renderer = new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:"high-performance"});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio));
   stage.append(renderer.domElement);
   const scene = new T.Scene();
@@ -22,17 +23,40 @@ export function preview(stage) {
   rim.position.set(-1,1,-2);
   scene.add(grid,key,rim,new T.HemisphereLight(0xffffff,0xc0daff,1.7));
 
-  const model = makeModel(makeRig());
-  const mixer = new T.AnimationMixer(model);
-  const bones = new T.SkeletonHelper(model);
-  bones.material.depthTest=false;
-  bones.renderOrder=10;
-  bones.visible=false;
-  const mesh = model.getObjectByName('Mannequin');
-  const colors = bones.geometry.getAttribute('color');
-  for(let i=0;i<colors.count;i++) colors.setXYZ(i,.22,1,.77);
-  scene.add(model,bones);
-  let clip;
+  let model, bones, mixer, clip, group, showing=false;
+  const builtIn = makeModel(makeRig());
+  function setModel(source) {
+    if (model) {
+      mixer.stopAllAction();
+      scene.remove(group,bones);
+      bones.dispose();
+    }
+    clip=null;
+    model=source ? clone(source) : builtIn;
+    group=new T.Group();
+    group.add(model);
+    if(source) {
+      // Fit a preview wrapper only. Keep the GLB and its animation in native units.
+      model.updateWorldMatrix(true,true);
+      const box=new T.Box3().setFromObject(model);
+      if(!box.isEmpty()){
+        const center=box.getCenter(new T.Vector3());
+        const size=box.getSize(new T.Vector3());
+        const scale=1.8/Math.max(size.y,size.x*.92,.0001);
+        group.scale.setScalar(scale);
+        group.position.set(-center.x*scale,.9-center.y*scale,-center.z*scale);
+      }
+    }
+    mixer=new T.AnimationMixer(model);
+    bones=new T.SkeletonHelper(model);
+    bones.material.depthTest=false;
+    bones.renderOrder=10;
+    const colors=bones.geometry.getAttribute('color');
+    for(let i=0;i<colors.count;i++) colors.setXYZ(i,.22,1,.77);
+    bones.visible=showing;
+    scene.add(group,bones);
+    reset();
+  }
   const render = () => renderer.render(scene,camera);
   function reset() {
     controls.target.set(0,.88,0);
@@ -50,12 +74,14 @@ export function preview(stage) {
     camera.updateProjectionMatrix();
     reset();
   }).observe(stage);
+  setModel(null);
   return {
-    reset,
+    reset, setModel,
     toggle(){
-      bones.visible=!bones.visible;
-      mesh.material.transparent=bones.visible;
-      mesh.material.opacity=bones.visible?.32:1;
+      bones.visible=showing=!showing;
+      const mesh=builtIn.getObjectByName('Mannequin');
+      mesh.material.transparent=showing;
+      mesh.material.opacity=showing ? .32 : 1;
       mesh.material.needsUpdate=true;
       render();
       return bones.visible;

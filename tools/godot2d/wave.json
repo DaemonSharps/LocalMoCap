@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "duration": 2,
+  "frames": [
+    {
+      "time": 0,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -1.4,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0,
+        "mouthSmileLeft": 0,
+        "mouthSmileRight": 0
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 0.4,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -2.05,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0.4,
+        "mouthSmileLeft": 0.4,
+        "mouthSmileRight": 0.4
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 0.5,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -1.9,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 1,
+        "eyeBlinkRight": 1,
+        "jawOpen": 0.6,
+        "mouthSmileLeft": 0.6,
+        "mouthSmileRight": 0.6
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 0.6,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -1.8,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0.5,
+        "mouthSmileLeft": 0.5,
+        "mouthSmileRight": 0.5
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 1,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -1.28,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0.15,
+        "mouthSmileLeft": 0.15,
+        "mouthSmileRight": 0.15
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 1.5,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -2,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0.6,
+        "mouthSmileLeft": 0.6,
+        "mouthSmileRight": 0.6
+      },
+      "root": [
+        0,
+        0
+      ]
+    },
+    {
+      "time": 2,
+      "angles": {
+        "Hips": 0,
+        "Spine2": 0,
+        "LeftArm": 0.25,
+        "LeftForeArm": -1.4,
+        "LeftHand": -0.1,
+        "RightArm": -1.42,
+        "RightForeArm": 0.25,
+        "LeftHandIndex1": -0.25,
+        "LeftHandRing1": 0.25,
+        "LeftHandPinky1": 0.45
+      },
+      "face": {
+        "eyeBlinkLeft": 0,
+        "eyeBlinkRight": 0,
+        "jawOpen": 0,
+        "mouthSmileLeft": 0,
+        "mouthSmileRight": 0
+      },
+      "root": [
+        0,
+        0
+      ]
+    }
+  ]
+}

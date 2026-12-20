@@ -1,13 +1,20 @@
 import {analyze} from './detect.js';
 import {preview} from './preview.js';
-import {solve} from './rig.js';
-import {exportGLB} from './export.js';
+import {solve,solveAccelerated,makeRig} from './rig.js';
+import {AnimationClip} from 'three';
+import {getAdapter} from './delegate.js';
+import {to2D,draw2D} from './screen.js';
+import {layers} from './layers.js';
+import {faceTracks} from './face.js';
+import {exportGLB,addExpressionTracks} from './export.js';
 
 const $ = id=> document.getElementById(id);
 const video=$('video'), marks=$('marks'), run=$('run'), timeline=$('time');
 const rates=[...$('rates').children];
 let view, file, frames, solution, controller, loading=false, saving=false;
-let analyzedFps;
+let analyzedFps, flatMotion, inference, fallback='', computing=false;
+const flat=$('flat');
+const settings=()=>({smoothing:$('smooth').value/100, travel:$('travel').checked,ground:$('ground').checked});
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')+'.'+Math.floor(t*10)%10;
 const fps=()=>Number(rates.find(el=>el.ariaPressed==='true').textContent);
 const bar=el=>el.style.setProperty('--fill',100*el.value/el.max+'%');
@@ -23,16 +30,50 @@ try {
   $('home').disabled=$('display').disabled=true;
 }
 
+const character=layers(view,refresh,value=>{
+  video.pause();
+  loading=value;
+  controls();
+},status);
+
+function showDevice() {
+  const hardware=getAdapter();
+  const mode=$('device').value;
+  const device=inference || (mode==='auto'?(hardware.available?'GPU':'CPU'):mode);
+  const isSoft=device==='GPU' && !hardware.available;
+  $('engine').textContent=(isSoft?'Программный WebGL':device)+(solution?.filteredOnGPU?' + WebGPU':'');
+  $('engine').title='Адаптер · '+hardware.name+'\nMediaPipe · '+device+
+    (fallback?' · '+fallback:'')+(solution?'\nСглаживание костей · '+(!settings().smoothing?'выкл.':solution.filteredOnGPU?'WebGPU':'CPU'):'');
+}
 function controls() {
-  const busy=!!controller || saving || loading;
-  for(const el of [...rates,$('open'),$('replace'),$('fingers'),$('travel'),$('ground'),$('smooth')]) el.disabled=busy;
-  run.disabled=!file || loading || saving;
+  const busy=!!controller || saving || loading || computing;
+  for(const el of [...rates,$('open'),$('replace'),$('fingers'),$('travel'),$('ground'),$('smooth'),$('device'),$('tape'),$('face'),$('leftTape'),$('rightTape'),$('addActor'),$('chooseActor'),$('removeActor'),$('weight'),$('base'),$('mask'),$('editMap')]) el.disabled=busy;
+  run.disabled=!file || loading || saving || computing;
   run.querySelector('span').textContent=controller?'Отменить':solution?'Повторить захват':'Начать захват';
-  $('export').disabled=!solution || busy;
+  $('export').disabled=!solution || busy || !character.ready;
+  $('json').disabled=!flatMotion || busy;
   $('play').disabled=timeline.disabled=!file || busy;
   $('progress').hidden=!controller;
 }
 
+function mode2D(enabled) {
+  $('stage').style.visibility=enabled?'hidden':'';
+  flat.hidden=!enabled;
+  $('mode2').ariaPressed=String(enabled);
+  $('mode3').ariaPressed=String(!enabled);
+  $('home').hidden=$('display').hidden=enabled;
+  $('hint').textContent=enabled?'Проекция движения · 2D JSON':view?'Вращайте мышью · Колесо для масштаба':'Для просмотра включите WebGL 2';
+  sync();
+}
+$('mode2').onclick=()=>mode2D(true);
+$('mode3').onclick=()=>mode2D(false);
+new ResizeObserver(()=>{
+  if(!flat.hidden) {
+    flat.width=flat.clientWidth*2;
+    flat.height=flat.clientHeight*2;
+    sync();
+  }
+}).observe(flat);
 $('info').onclick=()=>$('guide').showModal();
 $('home').onclick=()=>view.reset();
 $('display').onclick=()=>{$('display').ariaPressed=String(view.toggle())};
@@ -46,16 +87,19 @@ window.ondragleave=()=>$('drop').classList.remove('hover');
 window.ondrop=e=>{
   e.preventDefault();
   $('drop').classList.remove('hover');
-  load(e.dataTransfer.files[0]);
+  const files=[...e.dataTransfer.files];
+  if(files.some(f=>/\.(glb|gltf)$/i.test(f.name))) character.load(files);
+  else load(files[0]);
 };
 
 function clearCapture(){
-  frames=solution=null;
-  view?.setClip(null);
+  frames=solution=flatMotion=inference=null;
+  fallback='';
+  refresh();
   marks.hidden=true;
 }
 function load(input) {
-  if(!input || controller || saving || loading) return;
+  if(!input || controller || saving || loading || computing) return;
   video.pause();
   loading=true;
   file=input;
@@ -99,7 +143,7 @@ const bodyEdges=[[11,12],[11,13],[12,14],[13,15],[14,16],[11,23],[12,24],[23,24]
 const handEdges=[[5,9],[9,13],[13,17]];
 for(let base=1;base<21;base+=4) handEdges.push([0,base],[base,base+1],[base+1,base+2],[base+2,base+3]);
 function draw(f) {
-  marks.hidden=!f?.points;
+  marks.hidden=!f?.points && !f?.faceXY;
   if(marks.hidden) return;
   const ctx=marks.getContext('2d');
   ctx.clearRect(0,0,marks.width,marks.height);
@@ -128,6 +172,14 @@ function draw(f) {
   lines(f.points,bodyEdges,'#51ffcf',r);
   lines(f.leftXY,handEdges,'#ffca65',r*.56);
   lines(f.rightXY,handEdges,'#ffca65',r*.56);
+  lines(f.faceXY,[[0,2],[2,1],[1,3],[3,0],[4,6],[6,5],[5,7],[7,4],[8,10],[10,9],[9,11],[11,8]],'#71bdff',r*.5);
+  for(const marker of f.markers||[]) {
+    ctx.strokeStyle=marker.color;
+    ctx.lineWidth=r;
+    ctx.beginPath();
+    ctx.arc(marker.x,marker.y,r*4,0,Math.PI*2);
+    ctx.stroke();
+  }
 }
 
 function sync(sample){
@@ -137,6 +189,7 @@ function sync(sample){
   $('current').textContent=fmt(t);
   draw(sample || frames?.[Math.min(frames.length-1,Math.round(t*analyzedFps))]);
   view?.seek(t);
+  if(!flat.hidden) draw2D(flat,flatMotion?.frames[Math.min(flatMotion.frames.length-1,Math.round(t*analyzedFps))]);
 }
 function tick(){
   if(!video.paused) {sync(); requestAnimationFrame(tick)}
@@ -160,27 +213,57 @@ $('play').onclick=async()=>{
   try {await video.play()} catch(e){if(e.name!=='AbortError') status(e.message,true)}
 };
 window.onkeydown=e=>{
-  if(e.code==='Space' && !$('guide').open && !e.repeat && !['INPUT','SUMMARY'].includes(e.target.tagName)){
+  if(e.code==='Space' && !document.querySelector('dialog[open]') && !e.repeat && !['INPUT','SUMMARY','SELECT'].includes(e.target.tagName)){
     e.preventDefault();
     $('play').click();
   }
 };
 
-function rebuild() {
-  if(!frames) return;
-  const result=solve(frames,{smoothing:$('smooth').value/100, travel:$('travel').checked,ground:$('ground').checked});
-  solution=result;
-  view?.setClip(result.clip);
+function refresh() {
+  character.apply(solution,settings());
+  showDevice();
   sync();
+  controls();
+}
+async function calculate(data,device) {
+  const options=settings();
+  const face=faceTracks(data,options.smoothing);
+  let result;
+  try {
+    result=device==='GPU' ? await solveAccelerated(data,options) : solve(data,options);
+  } catch(e) {
+    if(!Object.keys(face.channels).length || !e.message.includes('определить позу')) throw e;
+    result={bones:makeRig(),clip:new AnimationClip('Capture',data.at(-1).time,[])};
+  }
+  result.face=face;
+  addExpressionTracks(result.clip,face);
+  return {result,flat:to2D(data,result,options)};
+}
+async function rebuild() {
+  if(!frames || computing || controller) return;
+  computing=true;
+  controls();
+  try {
+    const {result,flat}=await calculate(frames,inference);
+    solution=result;
+    flatMotion=flat;
+    refresh();
+  } catch(e) {status(e.message,true)}
+  finally {computing=false;controls()}
 }
 function changedAnalysis() {
   if(solution) status('Новые параметры применятся при повторном захвате. Для скачивания пока доступна предыдущая запись.');
+  else showDevice();
 }
 for(const button of rates) button.onclick=()=>{
   for(const el of rates) el.ariaPressed=String(el===button);
   changedAnalysis();
 };
-$('fingers').onchange=changedAnalysis;
+for(const id of ['device','face','fingers','leftTape','rightTape']) $(id).onchange=changedAnalysis;
+$('tape').onchange=()=>{
+  $('colors').hidden=!$('tape').checked;
+  changedAnalysis();
+};
 $('travel').onchange=$('ground').onchange=rebuild;
 $('smooth').oninput=()=>{
   bar($('smooth'));
@@ -188,6 +271,8 @@ $('smooth').oninput=()=>{
 };
 $('smooth').onchange=rebuild;
 $('smooth').oninput();
+controls();
+showDevice();
 
 run.onclick=async()=>{
   if(controller){controller.abort();return}
@@ -195,34 +280,50 @@ run.onclick=async()=>{
   video.pause();
   controls();
   $('progress').value=0;
-  status('Подготовка моделей MediaPipe…');
-  const fingers=$('fingers').checked;
+  const fingers=$('fingers').checked,face=$('face').checked;
+  const markers=$('tape').checked ? {left:$('leftTape').value,right:$('rightTape').value,strength:.65} : null;
   const rate=fps();
-  let poses=0,left=0,right=0,legs=0,n=0;
-  const old=frames,oldRate=analyzedFps;
+  let poses,left,right,legs,faces,tape,n;
+  const oldMode=inference,oldReason=fallback;
   view?.setClip(null);
+  status('Подготовка моделей MediaPipe…');
   try{
     await new Promise(resolve=>setTimeout(resolve,30));
-    frames=await analyze(video,{
-      fps:rate,fingers,signal:controller.signal,
+    const data=await analyze(video,{
+      fps:rate,fingers,face,markers,mode:$('device').value,signal:controller.signal,
+      report(mode,reason){
+        inference=mode;
+        fallback=reason;
+        poses=left=right=legs=faces=tape=n=0;
+        showDevice();
+        status((reason?reason+' · ':'')+'Подготовка '+mode+'…');
+      },
       progress(f,i,total) {
-        poses+=!!f.pose; legs+=!!f.pose && [23,24,25,26,27,28].every(j=>f.pose[j]?.visibility>.35); left+=!!f.left; right+=!!f.right; n=i;
+        poses+=!!f.pose;
+        legs+=!!f.pose && [23,24,25,26,27,28].every(j=>f.pose[j]?.visibility>.35);
+        left+=!!f.left; right+=!!f.right; faces+=!!f.face; tape+=!!f.markers?.length; n=i;
         $('progress').value=i/total;
-        status('Захват движения · '+Math.floor(100*i/total)+'%\nКадр '+i+' из '+total);
+        status('Захват · '+inference+' · '+Math.floor(100*i/total)+'%\nКадр '+i+' из '+total+(fallback?'\n'+fallback:''));
         sync(f);
       }
     });
+    status('Расчёт поворотов костей…');
+    const {result,flat}=await calculate(data,inference);
+    controller.signal.throwIfAborted();
     analyzedFps=rate;
-    rebuild();
+    solution=result;
+    flatMotion=flat;
+    frames=data;
     const pct=k=>Math.round(100*k/n)+'%';
-    status('Готово · '+n+' кадров при '+rate+' FPS\nТело в '+pct(poses)+' кадров'+
-      (fingers?'\nЛевая кисть · '+pct(left)+'   Правая · '+pct(right):'')+
+    status(n+' кадров · '+rate+' FPS · Тело '+pct(poses)+
+      (fingers?'\nКисти Л / П · '+pct(left)+' / '+pct(right):'')+
+      (face?'\nЛицо · '+pct(faces):'')+(markers?' · Метки '+pct(tape):'')+
       (legs<n/2?'\nНоги часто вне кадра. Проверьте позу.':'')+
+      (face && !faces?'\nСнимите лицо крупнее.':'')+
       (fingers && !(left+right)?'\nКисти не найдены. Снимите руки крупнее.':''));
   } catch(e) {
-    frames=file?old:null;
-    analyzedFps=oldRate;
-    view?.setClip(solution?.clip);
+    inference=oldMode;
+    fallback=oldReason;
     if(e.name==='AbortError') status('Захват отменён.');
     else {
       console.error(e);
@@ -230,21 +331,25 @@ run.onclick=async()=>{
     }
   } finally {
     controller=null;
-    if(file){video.currentTime=0; sync()}
-    controls();
+    if(file) video.currentTime=0;
+    refresh();
   }
 };
 
+function download(data,type,name) {
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([data],{type}));
+  a.download=name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+$('json').onclick=()=>download(JSON.stringify(flatMotion),'application/json','motion.json');
 $('export').onclick=async()=>{
   saving=true;
   controls();
   try {
-    const data=await exportGLB(solution);
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([data],{type:'model/gltf-binary'}));
-    a.download=file.name.replace(/\.[^.]+$/,'')+'-mocap.glb';
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    const data=character.custom?await character.export():await exportGLB(solution);
+    download(data,'model/gltf-binary',file.name.replace(/\.[^.]+$/,'')+'-mocap.glb');
   } catch(e) {status('Ошибка экспорта. '+e.message,true)}
   finally {saving=false;controls()}
 };

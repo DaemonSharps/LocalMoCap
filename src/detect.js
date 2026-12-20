@@ -1,4 +1,7 @@
-import { PoseLandmarker, HandLandmarker } from '@mediapipe/tasks-vision';
+import { PoseLandmarker, HandLandmarker, FaceLandmarker } from '@mediapipe/tasks-vision';
+
+import {correctMarkers} from './markers.js';
+import {getAdapter, withDelegate} from './delegate.js';
 
 function assets() {
   const data = JSON.parse(document.getElementById('assets').textContent);
@@ -11,7 +14,7 @@ function assets() {
   const url = (key,type) => URL.createObjectURL(new Blob([bytes(key)],{type}));
   return {
     wasm: {wasmLoaderPath:url('js','text/javascript'), wasmBinaryPath:url('wasm','application/wasm')},
-    pose:bytes('pose'), hand:bytes('hand')
+    pose:bytes('pose'), hand:bytes('hand'), face:bytes('face')
   };
 }
 let cached;
@@ -56,21 +59,66 @@ function seek(video,t) {
   });
 }
 
-export async function analyze(video, {fps, fingers, signal, progress}) {
-  const total = Math.ceil(video.duration * fps);
+// Crop in the original video, before the downscale used by the pose network.
+// Use independent image mode because the crop can shift between frames.
+function detectFace(detector, video, p, ctx, frame) {
+  const w=video.videoWidth,h=video.videoHeight;
+  let x=0,y=0,width=w,height=h;
+  if (p && visible(p[0]) && visible(p[7]) && visible(p[8])) {
+    const center = midpoint(p[7],p[8]);
+    const size = Math.max(dist(p[7],p[8])*3.1, dist(p[2],p[5])*6.2, 72);
+    if (size<Math.max(w,h)*.8) {
+      width=height=size;
+      x=center.x-size/2;
+      y=center.y-size*.53;
+    }
+  }
+  const scale=Math.min(1,512/Math.max(width,height));
+  const canvas=ctx.canvas;
+  const dw=width===height ? 384:Math.round(width*scale);
+  const dh=width===height ? 384:Math.round(height*scale);
+  if(canvas.width!==dw || canvas.height!==dh) {canvas.width=dw;canvas.height=dh}
+  ctx.fillRect(0,0,dw,dh);
+  ctx.drawImage(video,x,y,width,height,0,0,dw,dh);
+  const result=detector.detect(canvas);
+  const categories=result.faceBlendshapes[0]?.categories;
+  if (!categories?.length) return;
+  frame.face=Object.fromEntries(categories.map(c=>[c.categoryName,c.score]));
+  frame.faceXY=[33,133,159,145,362,263,386,374,61,291,13,14,1].map(i=>{
+    const pt=result.faceLandmarks[0][i];
+    return {x:x+width*pt.x,y:y+height*pt.y};
+  });
+}
+
+export async function analyze(video, options) {
+  const total = Math.ceil(video.duration * options.fps);
   if(total<2) throw new Error('Слишком короткое видео. Выберите более длинный ролик.');
   if(total>9000) throw new Error('Больше 9000 кадров. Уменьшите частоту или разделите видео на части.');
   cached ??= assets();
+  return withDelegate(options.mode, getAdapter(), delegate=>runPass(video,options,delegate,total), options.report);
+}
+
+async function runPass(video,{fps,fingers,face,markers,signal,progress},delegate,total) {
   const frames = [];
-  let body, hand;
+  let body, hand, facial, inference=true;
+  const make = async (Model, buffer, options) => {
+    signal.throwIfAborted();
+    const canvas=document.createElement('canvas');
+    if(delegate==='GPU' && !canvas.getContext('webgl2',{powerPreference:'high-performance'}))
+      throw new Error('WebGL 2 недоступен.');
+    return Model.createFromOptions(cached.wasm,{
+      canvas,baseOptions:{modelAssetBuffer:buffer,delegate},...options
+    });
+  };
   try {
-    body = await PoseLandmarker.createFromOptions(cached.wasm,{
-      baseOptions:{modelAssetBuffer:cached.pose,delegate:'CPU'},runningMode:'VIDEO', numPoses:1
+    body=await make(PoseLandmarker,cached.pose,{runningMode:'VIDEO', numPoses:1});
+    if (fingers) hand=await make(HandLandmarker,cached.hand,{
+      runningMode:'IMAGE',numHands:1, minHandDetectionConfidence:.38, minHandPresenceConfidence:.4
     });
-    if (fingers) hand = await HandLandmarker.createFromOptions(cached.wasm,{
-      baseOptions:{modelAssetBuffer:cached.hand,delegate:'CPU'},runningMode:'IMAGE',
-      numHands:1, minHandDetectionConfidence:.38, minHandPresenceConfidence:.4
+    if(face) facial=await make(FaceLandmarker,cached.face,{
+      runningMode:'IMAGE',numFaces:1,outputFaceBlendshapes:true
     });
+    const faceCtx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 320;
     const ctx = canvas.getContext('2d',{willReadFrequently:true});
@@ -86,7 +134,10 @@ export async function analyze(video, {fps, fingers, signal, progress}) {
     for(let i=0;i<total;i++) {
       signal.throwIfAborted();
       const time = i/fps;
-      await seek(video,time);
+      inference=false;
+      await seek(video,time || .001);
+      signal.throwIfAborted();
+      inference=true;
       sourceCtx.drawImage(video,0,0,source.width,source.height);
       const result = body.detectForVideo(source, 1+Math.round(time*1000));
       const p = result.landmarks[0]?.map(pt=>({x:pt.x*w,y:pt.y*h,visibility:pt.visibility}));
@@ -99,6 +150,7 @@ export async function analyze(video, {fps, fingers, signal, progress}) {
             f.pose[j].visibility=0;
           }
         });
+        if(markers) f.markers=correctMarkers(sourceCtx,p,f.pose,{...markers,width:w,height:h});
         if([11,12,23,24].every(j=>visible(p[j]))) {
           const hip = midpoint(p[23],p[24]);
           const size = dist(hip,midpoint(p[11],p[12]));
@@ -119,6 +171,8 @@ export async function analyze(video, {fps, fingers, signal, progress}) {
           f.rightXY = hands[1]?.xy;
         }
       }
+      if(facial) detectFace(facial,video,p,faceCtx,f);
+      inference=false;
       frames.push(f);
       progress(f,i+1,total);
       if (i%4===0) await new Promise(resolve=>setTimeout(resolve,0));
@@ -127,8 +181,12 @@ export async function analyze(video, {fps, fingers, signal, progress}) {
     if(frames.at(-1).time < video.duration-1e-5)
       frames.push({...frames.at(-1),time:video.duration});
     return frames;
+  } catch(e) {
+    if(inference && e.name!=='AbortError') throw Object.assign(new Error(e.message??String(e)),{inference:true});
+    throw e;
   } finally {
-    body?.close();
-    hand?.close();
+    for(const detector of [body,hand,facial]) {
+      try { detector?.close() } catch(e){ console.warn(e) }
+    }
   }
 }

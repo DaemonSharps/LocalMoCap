@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import * as THREE from 'three';
-import { makeRig, solve } from '../src/rig.js';
+import { makeRig, solve, solveAccelerated } from '../src/rig.js';
 
 function frame(t, yaw=0, bend=0) {
   const b = makeRig();
@@ -91,4 +91,12 @@ const hips=floor.clip.tracks.find(t=>t.name==='Hips.position');
 assert.ok(Math.abs(hips.values[1]-.96)<.002);
 assert.ok(hips.values[4] < .70);
 assert.ok(Math.abs(hips.values[3]-.5)<.00001);
+const noSmoothing = await solveAccelerated(data,{smoothing:0,travel:true});
+assert.equal(noSmoothing.filteredOnGPU,false);
+assert.deepEqual(noSmoothing.clip.tracks,clip.tracks);
+if (!globalThis.navigator?.gpu) {
+  const noAdapter = await solveAccelerated(fullTurn);
+  assert.equal(noAdapter.filteredOnGPU,false);
+  assert.deepEqual(noAdapter.clip.tracks,result.clip.tracks);
+}
 console.log('Rig tests passed');

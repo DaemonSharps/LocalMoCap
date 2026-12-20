@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { getFilter, smoothTracks } from './gpu-filter.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const q = () => new THREE.Quaternion();
+const timeConstant = strength => .11*strength;
 const sides = ['Left', 'Right'];
 const fingers = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
 
@@ -154,7 +156,7 @@ function filter(samples, times, smoothing, relax=false) {
   }
   // Opposite passes reduce jitter without introducing a persistent time lag.
   if (smoothing > 0) {
-    const tau = .11*smoothing;
+    const tau = timeConstant(smoothing);
     for (const step of [1,-1]) {
       const start = step > 0 ? 1 : times.length-2;
       for (let j=start; j >= 0 && j < times.length; j+=step) {
@@ -189,7 +191,7 @@ function groundedHeight(bones, tracks) {
   };
 }
 
-export function solve(frames, {smoothing=.35, travel=false, ground=false}={}) {
+function rotationTracks(frames, smoothing) {
   if (!frames.length) throw new Error('В клипе нет кадров.');
   const times = frames.map(f => f.time);
   if (times.some((t,i) => !Number.isFinite(t) || (i && t <= times[i-1])))
@@ -210,6 +212,10 @@ export function solve(frames, {smoothing=.35, travel=false, ground=false}={}) {
     tracks.push(new THREE.QuaternionKeyframeTrack(name+'.quaternion', times, values));
   }
   if (!tracks.length) throw new Error('Не удалось определить позу. Проверьте, что оба плеча видны в кадре.');
+  return {bones,tracks,times};
+}
+
+function finishClip(frames, {bones,tracks,times}, {smoothing=.35, travel=false, ground=false}) {
   const displacement = travel && filter(frames.map(f => f.root?.every(Number.isFinite)
     ? v().fromArray(f.root) : null), times, smoothing);
   const height = ground && tracks.some(t=>t.name.endsWith('Leg.quaternion')) && groundedHeight(bones,tracks);
@@ -222,4 +228,26 @@ export function solve(frames, {smoothing=.35, travel=false, ground=false}={}) {
   });
   tracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, positions));
   return {bones, clip: new THREE.AnimationClip('Capture', -1, tracks)};
+}
+
+export function solve(frames, options={}) {
+  return finishClip(frames,rotationTracks(frames,options.smoothing ?? .35),options);
+}
+
+// Missing measurements are filled before either temporal pass. Root travel
+// and foot grounding use the final, smoothed rotations on both paths.
+export async function solveAccelerated(frames, options={}) {
+  const strength = options.smoothing ?? .35;
+  const gpu = strength>0 && frames.length>1 && await getFilter();
+  if (gpu) {
+    const raw = rotationTracks(frames,0);
+    try {
+      await smoothTracks(gpu,raw.tracks,raw.times,timeConstant(strength));
+    } catch (e) {
+      console.warn('WebGPU filtering failed, falling back to CPU',e);
+      return {...solve(frames,options),filteredOnGPU:false};
+    }
+    return {...finishClip(frames,raw,options),filteredOnGPU:true};
+  }
+  return {...solve(frames,options),filteredOnGPU:false};
 }

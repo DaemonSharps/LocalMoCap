@@ -14,7 +14,7 @@ def smoke(video, chromium):
         page = browser.new_page(offline=True)
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.on("request", lambda r: errors.append(r.url) if r.url.startswith("http") else None)
-        page.set_content(page_html, timeout=60000)
+        page.set_content(page_html, timeout=90000)
         page.wait_for_selector("#stage canvas")
         page.click("#rates button:first-child")
         page.set_input_files("#file", video)
@@ -37,6 +37,26 @@ def smoke(video, chromium):
         channels = doc["animations"][0]["channels"]
         targets = {doc["nodes"][c["target"]["node"]]["name"] for c in channels}
         assert {"Hips", "LeftLeg", "RightLeg", "LeftHandIndex2", "RightHandIndex2"} <= targets
+        assert any(c["target"]["path"] == "weights" for c in channels)
+        page.click("#mode2")
+        with page.expect_download() as download:
+            page.click("#json")
+        flat = json.loads(Path(download.value.path()).read_text())
+        assert len(flat["frames"][0]["face"]) == 51
+        assert any(f["face"]["eyeBlinkLeft"] > .05 for f in flat["frames"])
+        page.set_input_files("#character", "dist/Idle.glb")
+        page.wait_for_selector("#editMap")
+        page.click("#editMap")
+        page.click("#applyMap")
+        page.select_option("#mask", "face")
+        page.click("#weight")
+        with page.expect_download() as download:
+            page.click("#export")
+        blob = Path(download.value.path()).read_bytes()
+        doc = json.loads(blob[20 : 20 + struct.unpack_from("<I", blob, 12)[0]])
+        assert [c["name"] for c in doc["animations"]] == ["Idle", "LocalMoCap"]
+        targets = [c["target"]["path"] for c in doc["animations"][1]["channels"]]
+        assert "rotation" in targets and "weights" in targets
         assert not errors, errors
         browser.close()
 

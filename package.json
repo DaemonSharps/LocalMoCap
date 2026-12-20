@@ -1,0 +1,17 @@
+{
+  "name": "local-mocap",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/rig.mjs && node tests/export.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.22-rc.20250304",
+    "three": "0.175.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.5"
+  }
+}

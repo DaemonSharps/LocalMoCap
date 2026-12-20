@@ -1,0 +1,10 @@
+node_modules/
+dist/
+scratch/
+assets/*.task
+*.log
+*.glb
+*.fbx
+*.mp4
+*.webm
+*.mov

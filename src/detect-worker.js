@@ -14,7 +14,7 @@ self.onmessage = async ({data}) => {
     } else {
       if(data.reset) engine.resetOrigin();
       const frame=await engine.sample(bitmap,data.time);
-      self.postMessage({type:'frame',frame});
+      self.postMessage({type:'frame',frame},frame.faceXY ? [frame.faceXY.buffer] : []);
     }
   } catch(e) {
     engine?.close();

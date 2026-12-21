@@ -6,9 +6,11 @@ import {preview} from './preview.js';
 import {solve,solveAccelerated,makeRig} from './rig.js';
 import {AnimationClip} from 'three';
 import {getAdapter} from './delegate.js';
-import {to2D,draw2D} from './screen.js';
+import {to2D,draw2D,update2DFace} from './screen.js';
 import {layers} from './layers.js';
 import {faceTracks} from './face.js';
+import {expressions, neutralFace} from './face-mesh.js';
+import {drawFace} from './face-overlay.js';
 import {exportGLB,addExpressionTracks} from './export.js';
 
 const $ = id=> document.getElementById(id);
@@ -21,11 +23,60 @@ let motionTime=0,motionStart=null,motionRAF;
 const motionOnly=()=>recording && !recording.blob;
 const flat=$('flat'), facePanel=$('faceDemo');
 const demo=faceDemo(facePanel);
-let currentFace=null;
-function expression(face) {
-  currentFace=face;
-  if(!facePanel.hidden) demo.update(face);
+const strength=$('faceGain'), neutralButton=$('neutral');
+let currentFace=null, currentPoints, neutral=null;
+const recent=[];
+function solveFace(frame) {
+  return expressions(frame,neutral,strength.value/100);
 }
+function solveFaceTracks(data,smoothing) {
+  const gain=strength.value/100;
+  return faceTracks(data.map(frame=>({time:frame.time,face:expressions(frame,neutral,gain)})),smoothing);
+}
+function expression(frame,face=solveFace(frame)) {
+  currentFace=face;
+  currentPoints=frame?.faceXY;
+  if(source!=='preview' || !face) recent.length=0;
+  if(face) {
+    recent.push({time:frame.time,face:frame.face,features:frame.features});
+    while(recent[0].time<frame.time-.4) recent.shift();
+  }
+  neutralButton.disabled=strength.disabled || (!neutral && !face);
+  if(!facePanel.hidden) demo.update(face,currentPoints);
+  return face;
+}
+function setNeutral(value) {
+  neutral=value;
+  neutralButton.ariaPressed=String(!!neutral);
+  neutralButton.textContent=neutral?'Сбросить нейтраль':'Задать нейтраль';
+  neutralButton.title=neutral?'Удалить калибровку лица':'Расслабьте лицо, откройте глаза и смотрите прямо. Для видео выберите кадр с нейтральным выражением.';
+  neutralButton.disabled=strength.disabled || (!neutral && !currentFace);
+}
+function tuneFace() {
+  if(source==='file') {
+    if(!frames || !solution) return;
+    pausePlayback();
+    // Keep solved body and finger tracks when tuning just the face.
+    solution.face=solveFaceTracks(frames,settings().smoothing);
+    addExpressionTracks(solution.clip,solution.face);
+    update2DFace(flatMotion.frames,solution.face);
+    refresh();
+  } else {
+    if(beforeCamera) beforeCamera.settingsChanged=true;
+    live.reset();
+  }
+}
+neutralButton.onclick=()=>{
+  setNeutral(neutral ? null : neutralFace(recent));
+  tuneFace();
+};
+strength.oninput=()=>{
+  strength.style.setProperty('--fill',100*(strength.value-strength.min)/(strength.max-strength.min)+'%');
+  $('gainValue').value=strength.value+'%';
+};
+strength.onchange=tuneFace;
+strength.oninput();
+setNeutral(null);
 const settings=()=>({smoothing:$('smooth').value/100, travel:$('travel').checked,ground:$('ground').checked});
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')+'.'+Math.floor(t*10)%10;
 const fps=()=>Number(rates.find(el=>el.ariaPressed==='true').textContent);
@@ -68,6 +119,8 @@ function controls() {
   const active=camera && source!=='setup';
   const busy=!!controller || saving || loading || computing;
   const locked=busy || active;
+  strength.disabled=busy || (active && source!=='preview');
+  neutralButton.disabled=strength.disabled || (!neutral && !currentFace);
   for(const el of [...rates,$('open'),$('replace'),$('fingers'),$('device'),$('tape'),$('face'),$('leftTape'),$('rightTape'),$('addActor'),$('chooseActor'),$('removeActor')])
     el.disabled=locked;
   for(const id of ['travel','ground','smooth','weight','base','mask','editMap'])
@@ -97,6 +150,7 @@ function showSource(phase) {
   marks.hidden=true;
   if(phase==='file') {
     const saved=cameraResult || beforeCamera;
+    if(!cameraResult) setNeutral(beforeCamera.neutral);
     inference=saved.mode;
     fallback=saved.reason;
     status(saved.message,saved.error);
@@ -149,7 +203,8 @@ async function finishCamera(take,count,reason) {
 webcam({
   onStart(){
     pausePlayback();
-    beforeCamera={mode:inference,reason:fallback,message:$('status').textContent,error:$('status').classList.contains('error')};
+    beforeCamera={mode:inference,reason:fallback,message:$('status').textContent,error:$('status').classList.contains('error'),neutral};
+    setNeutral(null);
     inference=null;
     fallback='';
     view?.setClip(null);
@@ -164,8 +219,8 @@ webcam({
   onFrame(sample,w,h){
     if(marks.width!==w || marks.height!==h) {marks.width=w;marks.height=h}
     draw(sample);
-    expression(sample.face ?? null);
-    if(facePanel.hidden) live.update(sample,settings());
+    const face=expression(sample);
+    if(facePanel.hidden) live.update({...sample,face},settings());
   },
   status,fmt
 });
@@ -179,7 +234,7 @@ function displayMode(id) {
   $('home').hidden=$('display').hidden=planar || face;
   $('hint').hidden=face;
   $('hint').textContent=planar?'Проекция движения · 2D JSON':view?'Вращайте мышью · Колесо для масштаба':'Для просмотра включите WebGL 2';
-  if(face) demo.update(currentFace);
+  if(face) demo.update(currentFace,currentPoints);
   sync();
 }
 for(const id of ['mode2','mode3','modeFace']) $(id).onclick=()=>displayMode(id);
@@ -211,6 +266,7 @@ window.ondrop=e=>{
 
 function clearCapture(){
   recording=frames=solution=flatMotion=inference=null;
+  setNeutral(null);
   fallback='';
   refresh();
   marks.hidden=true;
@@ -264,7 +320,8 @@ video.onloadeddata=()=>{
   controls();
 };
 
-const bodyEdges=[[11,12],[11,13],[12,14],[13,15],[14,16],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[31,27],[32,28],[7,8],[0,7],[0,8]];
+const bodyEdges=[[11,12],[11,13],[12,14],[13,15],[14,16],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[31,27],[32,28]];
+const headEdges=[[7,8],[0,7],[0,8]];
 const handEdges=[[5,9],[9,13],[13,17]];
 for(let base=1;base<21;base+=4) handEdges.push([0,base],[base,base+1],[base+1,base+2],[base+2,base+3]);
 function draw(f) {
@@ -297,7 +354,8 @@ function draw(f) {
   lines(f.points,bodyEdges,'#51ffcf',r);
   lines(f.leftXY,handEdges,'#ffca65',r*.56);
   lines(f.rightXY,handEdges,'#ffca65',r*.56);
-  lines(f.faceXY,[[0,2],[2,1],[1,3],[3,0],[4,6],[6,5],[5,7],[7,4],[8,10],[10,9],[9,11],[11,8]],'#71bdff',r*.5);
+  if(f.faceXY) drawFace(ctx,f.faceXY,r);
+  else lines(f.points,headEdges,'#51ffcf',r);
   for(const marker of f.markers||[]) {
     ctx.strokeStyle=marker.color;
     ctx.lineWidth=r;
@@ -316,7 +374,7 @@ function sync(sample){
   const index=sampleIndex(frames,t);
   draw(motionOnly()?null:sample || frames?.[index]);
   const frame=sample || frames?.[index];
-  expression(frame?.face ? sample?.face || flatMotion?.frames[index]?.face || frame.face : null);
+  expression(frame,frame?.face && !sample ? flatMotion?.frames[index]?.face : undefined);
   if(facePanel.hidden && flat.hidden) view?.seek(t);
   if(!flat.hidden) draw2D(flat,flatMotion?.frames[index]);
 }
@@ -382,7 +440,7 @@ function refresh() {
 }
 async function calculate(data,device) {
   const options=settings();
-  const face=faceTracks(data,options.smoothing);
+  const face=solveFaceTracks(data,options.smoothing);
   let result;
   try {
     result=device==='GPU' ? await solveAccelerated(data,options) : solve(data,options);

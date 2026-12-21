@@ -67,6 +67,9 @@ test('live preview, time restart, sub-millisecond samples and position reset',as
   assert.equal(first.left.length,21);
   assert.equal(first.rightXY.length,21);
   assert.equal(first.face.jawOpen,.35);
+  assert.ok(first.faceXY instanceof Float32Array);
+  assert.equal(first.faceXY.length,478*2);
+  assert.deepEqual([...first.faceXY.slice(-2)],[320,240]);
   assert.deepEqual(first.markers,[]);
   video.shift=.03;
   assert.ok((await d.sample(3.0001)).root[0]>0);

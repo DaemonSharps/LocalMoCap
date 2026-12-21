@@ -83,6 +83,7 @@ def check_face(page, previous=None):
     return page.wait_for_function("""previous => {
         const panel = document.querySelector('#faceDemo .lm-face');
         if (!panel || panel.classList.contains('is-off')) return false;
+        if (panel.querySelector('.lm-face-count').textContent !== '478 точек') return false;
         const outputs = [...panel.querySelectorAll('.lm-face-main output')];
         const levels = outputs.map(el => parseInt(el.textContent, 10));
         if (levels.length !== 6 || !levels.every(Number.isFinite)
@@ -129,11 +130,22 @@ def check_face_playback(page, frames):
             return row.querySelector('output').textContent === Math.round(face[name]*100)+'%';
         });
     }""", arg=frame["face"])
-    search = page.locator("#faceDemo input")
+    search = page.locator("#faceDemo input[type=search]")
     search.fill("jawOpen")
     assert page.locator("#faceDemo .lm-face-list .lm-face-metric:visible").count() == 1
     search.press("Escape")
     check_face(page)
+    page.click("#neutral")
+    assert page.get_attribute("#neutral", "aria-pressed") == "true"
+    calibrated = json.loads(download(page, "#json"))["frames"]
+    target = frames.index(frame)
+    assert sum(calibrated[target]["face"].values()) < sum(frame["face"].values())
+    page.click("#neutral")
+    restored = json.loads(download(page, "#json"))["frames"]
+    assert [f["face"] for f in restored] == [f["face"] for f in frames]
+    page.locator("#faceGain").press("Home")
+    softer = json.loads(download(page, "#json"))["frames"]
+    assert sum(softer[target]["face"].values()) < sum(frame["face"].values())
     page.click("#mode3")
 
 
@@ -241,8 +253,12 @@ def smoke(video, chromium):
         check_permissions(page)
         stream = connect(page)
         live_levels = check_face_modes(page)
+        page.click("#neutral")
+        assert page.get_attribute("#neutral", "aria-pressed") == "true"
+        page.click("#neutral")
         page.click("#record")
         page.wait_for_selector("#camBadge.recording")
+        assert page.is_disabled("#faceGain") and page.is_disabled("#neutral")
         start = page.locator("#cameraFeed").evaluate("v => v.currentTime")
         check_face(page, previous=live_levels)
         page.wait_for_function(
@@ -257,6 +273,7 @@ def smoke(video, chromium):
         assert blob[:4] == b"glTF"
         doc = json.loads(blob[20 : 20 + struct.unpack_from("<I", blob, 12)[0]])
         assert len(doc["skins"][0]["joints"]) == 65
+        assert len(doc["meshes"][0]["primitives"][0]["targets"]) == 16
         channels = doc["animations"][0]["channels"]
         targets = {doc["nodes"][c["target"]["node"]]["name"] for c in channels}
         assert {"Hips", "LeftArm", "RightArm"} <= targets, targets

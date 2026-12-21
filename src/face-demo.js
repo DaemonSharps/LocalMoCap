@@ -1,4 +1,6 @@
-import { FACE_NAMES } from './face.js';
+import { FACE_NAMES, facePose } from './face.js';
+import {eyeLine} from './face-mesh.js';
+export {facePose};
 
 // The performer faces the viewer, so the performer's left appears on the right.
 const label = {
@@ -26,46 +28,7 @@ const main = [
   ['mouthSmileLeft','Уголок губ Л ↑'], ['mouthSmileRight','Уголок губ П ↑'],
   ['jawOpen','Открытие рта'], ['browInnerUp','Подъём бровей']
 ];
-const limit = n=>Math.min(1,Math.max(0,n));
-
-// Convert all coefficients into bounded screen-space controls. The renderer
-// never needs a GPU context and can share the camera or timeline sample.
-export function facePose(sample) {
-  const values={};
-  for (const key of FACE_NAMES) {
-    const n=sample?.[key];
-    values[key]=Number.isFinite(n) ? limit(n) : 0;
-  }
-  const f=values;
-  const jawX=15*(f.jawLeft-f.jawRight);
-  const jawY=24*f.jawOpen+5*f.jawForward;
-  const round=limit(f.mouthPucker+.7*f.mouthFunnel);
-  const mouthX=jawX*.7+12*(f.mouthLeft-f.mouthRight);
-  const mouthY=207+jawY*.36-5*(f.mouthShrugLower+f.mouthShrugUpper)+3*f.mouthRollLower;
-  const gap=(40*f.jawOpen+12*f.mouthFunnel)*(1-f.mouthClose);
-  const halves=['Right','Left'].map((side,i)=>{
-    const v=name=>f[name+side];
-    const squint=v('eyeSquint')+.36*v('cheekSquint');
-    const blink=limit(1.13*v('eyeBlink'));
-    const open=(1-blink)*Math.max(.16,1+.54*v('eyeWide')-.74*squint);
-    return {
-      sign:i===0?-1:1, open, blink, squint,
-      gazeX:13*(v('eyeLookOut')-v('eyeLookIn')),
-      gazeY:9*(v('eyeLookDown')-v('eyeLookUp')),
-      browInner:103-14*f.browInnerUp+11*v('browDown'),
-      browOuter:103-18*v('browOuterUp')+6*v('browDown'),
-      cheek:v('cheekSquint'), nose:v('noseSneer'),
-      width:37-23*round+12*v('mouthStretch')+6*v('mouthDimple')+6*v('mouthSmile'),
-      corner:2+11*v('mouthFrown')-21*v('mouthSmile')-4*v('mouthDimple'),
-      upper:6*v('mouthUpperUp')+4*f.mouthShrugUpper-3*f.mouthRollUpper,
-      lower:8*v('mouthLowerDown')-4*f.mouthShrugLower-3*f.mouthRollLower,
-      press:v('mouthPress')
-    };
-  });
-  return {values,jawX,jawY,mouthX,mouthY,round,gap,halves};
-}
-
-function drawHead(ctx,w,h,pose) {
+function drawHead(ctx,w,h,pose,roll) {
   const {jawX,jawY,mouthX,mouthY,round,gap,halves,values:f}=pose;
   const ice='#e6f4f9', ink='#122839', jade='#63f7d0', slate='#4a697f';
   const scale=Math.min(w/336,h/318);
@@ -100,11 +63,18 @@ function drawHead(ctx,w,h,pose) {
   paint('M-47 214 L-48 279 Q0 311 48 279 L47 214',suit,ink,4);
   for(const s of [-1,1]) {
     ctx.save();ctx.scale(s,1);
+    paint('M46 276 Q52 265 71 269 L100 282 L88 312 L59 316 Z',titanium,ink,2);
+    paint('M66 281 L78 287 M63 288 L75 294',null,slate,3);
+    ctx.restore();
+  }
+  ctx.translate(0,148);
+  ctx.rotate(roll);
+  ctx.translate(0,-148);
+  for(const s of [-1,1]) {
+    ctx.save();ctx.scale(s,1);
     paint('M80 139 L108 112 Q124 117 124 144 L124 162 Q124 190 96 190Z',titanium,ink,4);
     paint('M114 126 Q120 131 118 159 L114 176',null,ink,8);
     paint('M116 134 L116 156',null,jade,3);
-    paint('M46 276 Q52 265 71 269 L100 282 L88 312 L59 316 Z',titanium,ink,2);
-    paint('M66 281 L78 287 M63 288 L75 294',null,slate,3);
     ctx.restore();
   }
 
@@ -172,11 +142,18 @@ function drawHead(ctx,w,h,pose) {
 
 const styles = `
 .lm-face {
-  position:absolute; inset:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  position:absolute; inset:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto auto;
   container:facial / size; overflow:hidden; background:radial-gradient(ellipse at 50% 40%,#2b4654,#192431 58%,#131a23)
 }
 .lm-face-top {display:flex;align-items:center;justify-content:space-between;padding:11px 15px;gap:7px}
 .lm-face-status {font-size:13px;color:#dcfff5;display:flex;align-items:center;gap:8px}
+.lm-face-count {color:#9edbff;font-size:12px;margin-right:auto}
+.lm-face-tune {grid-row:4;display:flex;gap:18px;align-items:center;padding:10px 16px;border-top:1px solid #364553;background:#151e28}
+.lm-face-tune label {flex:1;min-width:0;margin:0;gap:10px;font-size:13px}
+.lm-face-tune input[type=range] {flex:1}
+.lm-face-tune output {min-width:4ch;color:var(--accent)}
+.lm-face-tune button {font-size:12px;padding:0 10px;height:30px}
+.lm-face-tune button[aria-pressed=true] {color:var(--accent);background:#22433f}
 .lm-face-status::before {content:'';width:7px;height:7px;background:#60e9c3;border-radius:50%;box-shadow:0 0 0 4px #60e9c31a}
 .lm-face.is-off .lm-face-status {color:#ced9e1}
 .lm-face.is-off .lm-face-status::before {background:#9eafbf;box-shadow:none}
@@ -200,12 +177,19 @@ const styles = `
 .lm-face-all input::placeholder {color:#a7bacb}
 .lm-face-list {overflow:auto;overscroll-behavior:contain;display:grid;align-content:start;scrollbar-color:#506674 transparent;scrollbar-width:thin;padding:5px 8px 10px 2px;gap:14px}
 .lm-face-list p {font-size:13px}
-@container facial (max-width:385px) {
+@container facial (max-width:420px) {
+  .lm-face-top{flex-wrap:wrap}.lm-face-count{font-size:11px}
+  .lm-face-tune{padding:7px 10px;gap:10px}.lm-face-tune label{font-size:12px;gap:7px}
+  .lm-face-tune button{padding-inline:7px;font-size:11px}
   .lm-face-top{padding-inline:10px}.lm-face-status{font-size:12px;gap:6px}
   .lm-face-top button{padding-inline:8px;font-size:11px}
   .lm-face-main{column-gap:13px;padding-inline:10px}
   .lm-face-main .lm-face-metric,.lm-face-main output{font-size:11px;column-gap:2px}
   .lm-face-all{padding-inline:10px}.lm-face-list .lm-face-metric{font-size:12px}
+}
+@container facial (max-width:330px) {
+  .lm-face-status {font-size:11px}
+  .lm-face:not(.is-off) .lm-face-status {font-size:0;gap:0}
 }
 @container facial (max-height:405px) {
   .lm-face-top{padding-block:6px}.lm-face-main{padding-block:8px;row-gap:6px}
@@ -224,6 +208,7 @@ export function faceDemo(container) {
     <style>${styles}</style>
     <div class="lm-face-top">
       <span class="lm-face-status" role="status">Лицо не найдено</span>
+      <span class="lm-face-count"></span>
       <button type="button" aria-expanded="false">Все каналы · ${FACE_NAMES.length}</button>
     </div>
     <div class="lm-face-art"><canvas role="img" aria-label="Движения глаз, бровей, губ и челюсти"></canvas></div>
@@ -233,11 +218,16 @@ export function faceDemo(container) {
       <div class="lm-face-list" tabindex="0" aria-label="Все коэффициенты мимики">
         <p hidden>Совпадений нет</p>
       </div>
+    </div>
+    <div class="lm-face-tune">
+      <label>Сила<input id="faceGain" aria-label="Сила мимики" type="range" min="50" max="200" step="5" value="120"><output id="gainValue" for="faceGain"></output></label>
+      <button id="neutral" type="button" aria-pressed="false" disabled>Задать нейтраль</button>
     </div>`;
   container.append(panel);
   const el=selector=>panel.querySelector(selector);
   const canvas=el('canvas'), ctx=canvas.getContext('2d');
   const status=el('.lm-face-status'), toggle=el('button');
+  const count=el('.lm-face-count');
   const primary=el('.lm-face-main'), art=el('.lm-face-art');
   const all=el('.lm-face-all'), search=el('input'), list=el('.lm-face-list');
   function metric(parent,key,caption) {
@@ -258,7 +248,7 @@ export function faceDemo(container) {
   }
   const quick=main.map(([key,caption])=>metric(primary,key,caption));
   const rows=FACE_NAMES.map(key=>metric(list,key,faceChannelLabel(key)));
-  let found=false, pose=facePose(null), disposed=false;
+  let found=false, pose=facePose(null), disposed=false, roll=0;
   function paint() {
     if(disposed || !all.hidden || !ctx || container.hidden) return;
     const rect=art.getBoundingClientRect();
@@ -268,7 +258,7 @@ export function faceDemo(container) {
     if(canvas.width!==w || canvas.height!==h) {
       canvas.width=w; canvas.height=h;
     }
-    drawHead(ctx,w,h,pose);
+    drawHead(ctx,w,h,pose,roll);
   }
   function refresh() {
     if(disposed || container.hidden) return;
@@ -309,9 +299,12 @@ export function faceDemo(container) {
   observer.observe(art);
   paint();
   return {
-    update(face) {
+    update(face,xy) {
       if(disposed) return;
       const active=!!face && FACE_NAMES.some(key=>Number.isFinite(face[key]));
+      const text=active && xy ? xy.length/2+' точек' : '';
+      roll=active ? Math.max(-.55,Math.min(.55,eyeLine(xy)?.roll??0)) : 0;
+      if(count.textContent!==text) count.textContent=text;
       if(found!==active) {
         found=active;
         status.textContent=found?'Лицо в кадре':'Лицо не найдено';

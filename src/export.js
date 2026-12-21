@@ -3,18 +3,20 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 
 const up = new THREE.Vector3(0, 1, 0);
 const suit = 0x426078, shell = 0xc3dae0, accent = 0x3cdebd, joint = 0x243b51;
-const expressions = [
+export const visorMorphs = [
   'eyeBlinkLeft', 'eyeBlinkRight', 'browOuterUpLeft', 'browOuterUpRight',
-  'browInnerUp', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight'
+  'browInnerUp', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight',
+  'eyeWideLeft','eyeWideRight','eyeSquintLeft','eyeSquintRight',
+  'browDownLeft','browDownRight','mouthFrownLeft','mouthFrownRight'
 ];
 
 export function addExpressionTracks(clip, face) {
-  if (!face?.times?.length || !expressions.some(key => face.channels?.[key])) return clip;
+  if (!face?.times?.length || !visorMorphs.some(key => face.channels?.[key])) return clip;
   const {times, channels} = face;
-  const values = new Float32Array(times.length * expressions.length);
+  const values = new Float32Array(times.length * visorMorphs.length);
   times.forEach((_, i) => {
-    expressions.forEach((key, j) => {
-      values[i * expressions.length + j] = THREE.MathUtils.clamp(channels[key]?.[i] ?? 0, 0, 1);
+    visorMorphs.forEach((key, j) => {
+      values[i * visorMorphs.length + j] = THREE.MathUtils.clamp(channels[key]?.[i] ?? 0, 0, 1);
     });
   });
   const name = 'Mannequin.morphTargetInfluences';
@@ -120,13 +122,15 @@ function mannequin(bones) {
   for (const [side, sign] of [['Left',1], ['Right',-1]]) {
     strip(sign*.032, .046, .011, (u, edge) => {
       const y = edge*.014*Math.sqrt(1-.96*u*u);
-      return {y, deltas:{['eyeBlink'+side]:-.87*y-.004}};
+      return {y, deltas:{['eyeBlink'+side]:-.87*y-.004,
+        ['eyeWide'+side]:.32*y,['eyeSquint'+side]:.007*(1-u*u)-.12*y}};
     });
     strip(sign*.032, .071, .018, (u, edge) => {
       const outer = (1 + sign*u)/2;
       return {
         y:edge*.002-.002*sign*u,
-        deltas:{browInnerUp:.012*(1-outer), ['browOuterUp'+side]:.012*outer}
+        deltas:{browInnerUp:.012*(1-outer), ['browOuterUp'+side]:.012*outer,
+          ['browDown'+side]:-.008*(1-.65*outer)}
       };
     });
   }
@@ -134,7 +138,8 @@ function mannequin(bones) {
     y:.0026*edge+.002*u*u,
     deltas:{
       jawOpen:(edge===1 ? .003 : -.026)*(1-.9*u*u),
-      [u>0 ? 'mouthSmileLeft' : 'mouthSmileRight']:.014*u*u
+      [u>0 ? 'mouthSmileLeft' : 'mouthSmileRight']:.016*u*u,
+      [u>0 ? 'mouthFrownLeft' : 'mouthFrownRight']:-.015*u*u
     }
   }));
 
@@ -181,7 +186,7 @@ function mannequin(bones) {
   geo.setIndex(triangles);
   geo.computeVertexNormals();
   geo.morphTargetsRelative = true;
-  geo.morphAttributes.position = expressions.map(key => {
+  geo.morphAttributes.position = visorMorphs.map(key => {
     const delta = new Float32Array(xyz.length);
     for (const {index, deltas} of lights) delta[index] = deltas[key] ?? 0;
     const attr = new THREE.BufferAttribute(delta, 3);

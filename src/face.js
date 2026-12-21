@@ -44,3 +44,42 @@ export function faceTracks(frames, smoothing=.35) {
   }
   return {times,channels};
 }
+
+const limit = n=>Math.min(1,Math.max(0,n));
+
+// Convert all coefficients into bounded screen-space controls. The renderer
+// never needs a GPU context and can share the camera or timeline sample.
+export function facePose(sample) {
+  const values={};
+  for (const key of FACE_NAMES) {
+    const n=sample?.[key];
+    values[key]=Number.isFinite(n) ? limit(n) : 0;
+  }
+  const f=values;
+  const jawX=15*(f.jawLeft-f.jawRight);
+  const jawY=24*f.jawOpen+5*f.jawForward;
+  const round=limit(f.mouthPucker+.7*f.mouthFunnel);
+  const mouthX=jawX*.7+12*(f.mouthLeft-f.mouthRight);
+  const mouthY=207+jawY*.36-5*(f.mouthShrugLower+f.mouthShrugUpper)+3*f.mouthRollLower;
+  const gap=(40*f.jawOpen+12*f.mouthFunnel)*(1-f.mouthClose);
+  const halves=['Right','Left'].map((side,i)=>{
+    const v=name=>f[name+side];
+    const squint=v('eyeSquint')+.36*v('cheekSquint');
+    const blink=limit(1.13*v('eyeBlink'));
+    const open=(1-blink)*Math.max(.16,1+.54*v('eyeWide')-.74*squint);
+    return {
+      sign:i===0?-1:1, open, blink, squint,
+      gazeX:13*(v('eyeLookOut')-v('eyeLookIn')),
+      gazeY:9*(v('eyeLookDown')-v('eyeLookUp')),
+      browInner:103-19*f.browInnerUp+15*v('browDown'),
+      browOuter:103-21*v('browOuterUp')+8*v('browDown'),
+      cheek:v('cheekSquint'), nose:v('noseSneer'),
+      width:37-23*round+12*v('mouthStretch')+6*v('mouthDimple')+6*v('mouthSmile'),
+      corner:2+18*v('mouthFrown')-26*v('mouthSmile')-5*v('mouthDimple'),
+      upper:6*v('mouthUpperUp')+4*f.mouthShrugUpper-3*f.mouthRollUpper,
+      lower:8*v('mouthLowerDown')-4*f.mouthShrugLower-3*f.mouthRollLower,
+      press:v('mouthPress')
+    };
+  });
+  return {values,jawX,jawY,mouthX,mouthY,round,gap,halves};
+}

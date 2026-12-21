@@ -20,7 +20,9 @@ test('face-only animation moves the visor in preview and exported GLB', async ()
   assert.equal(clip.tracks.length,0);
   const channels = {
     eyeBlinkLeft:[0,1,0], browOuterUpRight:[0,.5,0],
-    mouthSmileRight:[0,.8,0], jawOpen:[0,.6,0]
+    mouthSmileRight:[0,.8,0], jawOpen:[0,.6,0],
+    eyeSquintLeft:[0,.4,0],eyeWideRight:[0,.8,0],
+    browDownLeft:[0,.6,0],mouthFrownLeft:[0,.7,0]
   };
   addExpressionTracks(clip, {times, channels});
   assert.equal(clip.duration,1);
@@ -29,6 +31,8 @@ test('face-only animation moves the visor in preview and exported GLB', async ()
   function sample(group, animation) {
     const mesh = group.getObjectByName('Mannequin');
     const names = mesh.morphTargetDictionary;
+    assert.equal(Object.keys(names).length,16);
+    for (const key of Object.keys(channels)) assert.ok(key in names);
     const mixer = new THREE.AnimationMixer(group);
     mixer.clipAction(animation).play();
     mixer.setTime(.5);

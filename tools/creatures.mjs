@@ -4,7 +4,7 @@ import * as T from 'three';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {makeRig} from '../src/rig.js';
-import {addExpressionTracks} from '../src/export.js';
+import {addExpressionTracks,visorMorphs} from '../src/export.js';
 
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) {
@@ -132,19 +132,23 @@ function build(bones,ghost) {
     for(const [side,s] of sides) {
       strip(s*.055,.008,.016,(u,e)=>{
         const dy=e*.024*Math.sqrt(1-.94*u*u);
-        return [dy,{['eyeBlink'+side]:-.94*dy-.005}];
+        return [dy,{['eyeBlink'+side]:-.94*dy-.005,
+          ['eyeWide'+side]:.31*dy,['eyeSquint'+side]:.009*(1-u*u)-.05*dy}];
       });
       strip(s*.055-.004,.008,.006,(u,e)=>{
         const dy=.011+e*.006*Math.sqrt(1-.99*u*u);
-        return [dy,{['eyeBlink'+side]:-dy-.005}];
+        return [dy,{['eyeBlink'+side]:-dy-.005,
+          ['eyeWide'+side]:.31*dy,['eyeSquint'+side]:.007}];
       },white,.002);
       strip(s*.055,.047,.025,(u,e)=>[
-        .0038*e+.002*(1-u*u),{browInnerUp:.009*(1-u*s),['browOuterUp'+side]:.009*(1+u*s)}
+        .0038*e+.002*(1-u*u),{browInnerUp:.009*(1-u*s),['browOuterUp'+side]:.009*(1+u*s),
+          ['browDown'+side]:-.007+.004*u*s}
       ]);
     }
     strip(0,-.032,.034,(u,e)=>[
       .0035*e+.01*u*u,{jawOpen:(e===1 ? .005 : -.024)*(1-.9*u*u),
-        [u>0?'mouthSmileLeft':'mouthSmileRight']:.014*u*u}
+        [u>0?'mouthSmileLeft':'mouthSmileRight']:.014*u*u,
+        [u>0?'mouthFrownLeft':'mouthFrownRight']:-.025*u*u}
     ]);
   }
 
@@ -248,9 +252,7 @@ function build(bones,ghost) {
   geo.setIndex(faces);
   geo.computeVertexNormals();
   geo.morphTargetsRelative=true;
-  const keys=['eyeBlinkLeft','eyeBlinkRight','browOuterUpLeft','browOuterUpRight',
-    'browInnerUp','jawOpen','mouthSmileLeft','mouthSmileRight'];
-  geo.morphAttributes.position=keys.map(key=>{
+  geo.morphAttributes.position=visorMorphs.map(key=>{
     const values=new Float32Array(xyz.length);
     for(const {index,deltas} of morphs) values[index]=deltas[key]??0;
     const attr=new T.BufferAttribute(values,3);

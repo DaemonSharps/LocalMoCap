@@ -1,3 +1,6 @@
+import {facePose} from './face.js';
+import {eyeLine} from './face-mesh.js';
+
 // Orthographic 2D motion. All rotations are local deltas from a T-pose,
 // clockwise in screen coordinates. Left is the performer's anatomical left.
 const sides = ['Left', 'Right'];
@@ -27,7 +30,7 @@ function measure(frame) {
   const lean=axis(waist,chest,-Math.PI/2,threshold) ?? tilt(p[12],p[11],threshold);
   if (hips!=null) angles.Hips=hips;
   if (lean!=null) angles.Spine=angles.Spine1=angles.Spine2=wrap(lean-(hips??0))/3;
-  const gaze=tilt(p[8],p[7],threshold) ?? tilt(p[5],p[2],threshold/2);
+  const gaze=eyeLine(frame.faceXY)?.roll ?? tilt(p[8],p[7],threshold) ?? tilt(p[5],p[2],threshold/2);
   if (gaze!=null) angles.Neck=angles.Head=wrap(gaze-(lean??0))/2;
   const relative=(name,a,parent)=>{
     if (a!=null && parent!=null) angles[name]=wrap(a-parent);
@@ -91,14 +94,18 @@ function filter(samples,times,smoothing,angular) {
   return samples;
 }
 
+export function update2DFace(frames,face) {
+  const channels=Object.entries(face?.channels??{});
+  frames.forEach((frame,i)=>{
+    frame.face=Object.fromEntries(channels.map(([name,values])=>[name,values[i]??0]));
+  });
+}
+
 export function to2D(frames, solution, {smoothing=.35, travel=false}={}) {
   const raw=frames.map(measure);
   const times=frames.map(f=>f.time);
-  const channels=Object.entries(solution?.face?.channels??{});
-  const result=times.map((time,i)=>({
-    time, angles:{}, root:[0,0],
-    face:Object.fromEntries(channels.map(([name,values])=>[name,values[i]??0]))
-  }));
+  const result=times.map(time=>({time,angles:{},root:[0,0]}));
+  update2DFace(result,solution?.face);
   // Unobserved channels stay absent so the destination can keep its own clip.
   const keys=new Set(raw.flatMap(f=>Object.keys(f.angles)));
   for(const name of keys) {
@@ -177,23 +184,21 @@ export function draw2D(canvas, frame) {
   move(0,-21,angle('Head'));
   oval(0,-31,39,39,ice);
   oval(0,-30,35,31,navy);
-  const smile=((face.mouthSmileLeft??0)+(face.mouthSmileRight??0))/2;
-  const mouthWidth=9+smile*6-(face.mouthPucker??0)*4;
-  const gap=clamp(face.jawOpen??0,0,1)*18;
-  const corner=-18-smile*4;
+  const {halves,mouthX,gap}=facePose(face);
+  const [right,left]=halves;
+  const lipX=half=>.26*(mouthX+half.sign*half.width);
+  const lipY=half=>-18+.24*half.corner;
   ctx.beginPath();
-  ctx.moveTo(-mouthWidth,corner);
-  ctx.quadraticCurveTo(0,-17,mouthWidth,corner);
-  ctx.quadraticCurveTo(0,-17+gap,-mouthWidth,corner);
+  ctx.moveTo(lipX(right),lipY(right));
+  ctx.quadraticCurveTo(.26*mouthX,-17,lipX(left),lipY(left));
+  ctx.quadraticCurveTo(.26*mouthX,-17+gap*.45,lipX(right),lipY(right));
   ctx.fillStyle=ctx.strokeStyle=mint;
   ctx.lineWidth=3;
   ctx.fill(); ctx.stroke();
-  for(const side of sides) {
-    const x=side==='Left'?14:-14;
-    const blink=clamp(face['eyeBlink'+side]??0,0,1);
-    const brow=(face['browDown'+side]??0)*3-(face['browOuterUp'+side]??0)*5;
-    oval(x,-33,4+blink,6*(1-blink)+.75,mint);
-    limb(x-6,-45+brow,x+6,-45+brow,2.4,ice);
+  for(const {sign,open,blink,gazeX,gazeY,browInner,browOuter} of halves) {
+    const x=14*sign;
+    oval(x+sign*gazeX*.25,-33+gazeY*.21,4+blink,6*open+.75,mint);
+    limb(x-6*sign,-45+(browInner-103)*.27,x+6*sign,-45+(browOuter-103)*.27,2.4,ice);
   }
   ctx.restore();
 

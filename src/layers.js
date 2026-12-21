@@ -27,7 +27,7 @@ export function layers(view, refresh, setLoading, status,pause) {
   function actorInfo(){
     $('actorInfo').textContent=actor
       ? 'Связи · '+profile.links.length+'   Морфы · '+count(profile.faceMap)+'   Клипы · '+actor.animations.length
-      : '65 костей · 8 каналов мимики';
+      : '65 костей · 16 каналов мимики';
   }
   function change(next,filename) {
     const old=actor;

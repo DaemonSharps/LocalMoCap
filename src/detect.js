@@ -3,6 +3,7 @@ import { PoseLandmarker, HandLandmarker, FaceLandmarker } from '@mediapipe/tasks
 import {correctMarkers} from './markers.js';
 import {getAdapter, withDelegate} from './delegate.js';
 import {openWorker} from './worker-client.js';
+import {readMesh} from './face-mesh.js';
 
 function assets(text=document.getElementById('assets').textContent) {
   const data = JSON.parse(text);
@@ -89,10 +90,7 @@ function detectFace(detector, video, p, ctx, frame, w, h) {
   const categories=result.faceBlendshapes[0]?.categories;
   if (!categories?.length) return;
   frame.face=Object.fromEntries(categories.map(c=>[c.categoryName,c.score]));
-  frame.faceXY=[33,133,159,145,362,263,386,374,61,291,13,14,1].map(i=>{
-    const pt=result.faceLandmarks[0][i];
-    return {x:x+width*pt.x,y:y+height*pt.y};
-  });
+  readMesh(frame,result.faceLandmarks[0],x,y,width,height);
 }
 
 function inferenceError(e,signal) {

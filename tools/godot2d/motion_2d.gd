@@ -155,6 +155,7 @@ func seek(seconds: float) -> void:
 	restore_base()
 	time = clampf(seconds, 0.0, duration)
 	if weight <= 0:
+		face_sample.emit({})
 		return
 	var i := mini(_times.bsearch(time), _frames.size() - 1)
 	var a: Dictionary = _frames[maxi(0, i - 1)]

@@ -191,7 +191,19 @@ def check_permissions(page):
             throw new DOMException('Denied', 'NotAllowedError');
         };
     }""")
+    page.click("#modeFace")
+    page.get_by_role("button", name="Злость", exact=True).click()
+    page.click("#faceDemo .lm-face-top button")
+    page.wait_for_function("""() => {
+        const row = document.querySelector('.lm-face-list [title$="browDownLeft"] output')
+        return row && parseInt(row.textContent, 10) > 85
+    }""")
+    page.click("#faceDemo .lm-face-top button")
+    page.get_by_role("button", name="Грусть", exact=True).click()
+    assert page.is_disabled("#export") and page.is_disabled("#json")
     page.click("#cameraMode")
+    assert page.is_hidden(".lm-examples")
+    assert page.locator(".lm-face-status").inner_text() == "Лицо не найдено"
     assert page.evaluate("window.requests.length") == 0
     page.click("#connectCamera")
     page.locator("#camNote.error").filter(has_text="запрещён").wait_for()

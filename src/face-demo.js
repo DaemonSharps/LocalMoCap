@@ -25,8 +25,21 @@ export function faceChannelLabel(key) {
 }
 const main = [
   ['eyeBlinkLeft','Моргание Л'], ['eyeBlinkRight','Моргание П'],
-  ['mouthSmileLeft','Уголок губ Л ↑'], ['mouthSmileRight','Уголок губ П ↑'],
-  ['jawOpen','Открытие рта'], ['browInnerUp','Подъём бровей']
+  ['mouthSmileLeft','Уголок губ Л ↑',['mouthFrownLeft','Уголок губ Л ↓']],
+  ['mouthSmileRight','Уголок губ П ↑',['mouthFrownRight','Уголок губ П ↓']],
+  ['jawOpen','Открытие рта'],
+  ['browInnerUp','Подъём бровей',['browDownLeft','Бровь Л ↓'],['browDownRight','Бровь П ↓']]
+];
+// Only the idle face monitor uses these blends. They never enter tracking,
+// neutral calibration, recorded frames or exports.
+const both=channels=>Object.fromEntries(Object.entries(channels)
+  .flatMap(([key,value])=>['Left','Right'].map(side=>[key+side,value])));
+export const examples=[
+  ['Покой',{}],
+  ['Злость',both({browDown:.76,eyeSquint:.39,noseSneer:.36,mouthPress:.73,mouthFrown:.14})],
+  ['Грусть',{browInnerUp:.68,mouthShrugLower:.33,...both({mouthFrown:.62,eyeLookDown:.32,eyeSquint:.12})}],
+  ['Улыбка',{jawOpen:.28,...both({mouthSmile:.74,cheekSquint:.55,eyeSquint:.22})}],
+  ['Удивление',{browInnerUp:.69,jawOpen:.63,mouthFunnel:.51,...both({eyeWide:.7,browOuterUp:.67})}]
 ];
 function drawHead(ctx,w,h,pose,roll) {
   const {jawX,jawY,mouthX,mouthY,round,gap,halves,values:f}=pose;
@@ -96,25 +109,42 @@ function drawHead(ctx,w,h,pose,roll) {
   paint('M-86 73 Q-64 45 -33 46 M86 73 Q64 45 33 46',null,ice,2);
 
   for(const half of halves) {
-    const {sign,open,blink,squint,gazeX,gazeY,browInner,browOuter,nose}=half;
+    const {sign,open,blink,squint,gazeX,gazeY,browInner,browOuter,browStart,browCurve,nose,pull,arch,slant}=half;
     ctx.save();ctx.scale(sign,1);
-    // The lid path clips the entire eyeball including the pupil and reflections.
-    const ey=136+6*blink-4*squint;
-    const top=ey-23*open, base=ey+19*open;
-    const eye=`M15 ${ey+1} C25 ${top} 58 ${top} 73 ${ey-3} C62 ${base} 30 ${base} 15 ${ey+1}Z`;
+    // Tilt both corners of the eyelid. The two curves meet exactly at full
+    // blink, even with a raised cheek or a steep inner brow.
+    const ey=136+6*blink-3*squint;
+    const inner=ey+1+8*slant, outer=ey-2-8*slant;
+    const mid=ey+4*blink+4*arch-5*half.cheek;
+    const top=mid-open*(23-5*pull), base=mid+open*(19-7*squint);
+    const lid=`M15 ${inner} C29 ${top+6*slant} 59 ${top-6*slant} 73 ${outer}`;
+    const eye=lid+` C59 ${base-6*slant} 29 ${base+6*slant} 15 ${inner}Z`;
     const edge=paint(eye,gradient(0,top,0,base+1,'#96b7cf','#fff','#f6fcff'));
     ctx.save();ctx.clip(edge);
-    const x=43+gazeX,y=ey+gazeY-2;
+    const x=43+gazeX,y=134+gazeY;
     oval(x,y,15,16,ink);
     oval(x,y,12,13,gradient(0,y-12,0,y+12,'#075361','#17bda6','#8cffdf'));
     oval(x,y,7.8,9,ink);
     oval(x-4*sign,y-5,3.8,3.8,'#fff');
     oval(x+5*sign,y+4,1.6,1.6,ice);
     ctx.restore();
-    paint(`M15 ${ey+1} C25 ${top} 58 ${top} 73 ${ey-3}`,null,ink,4.7);
-    paint(`M21 ${ey+5} Q43 ${base+8} 66 ${ey+4}`,null,'#5b839955',1.8);
-    paint(`M16 ${browInner} Q43 ${browOuter-17} 75 ${browOuter} Q44 ${browOuter-3} 19 ${browInner+9}Z`,ink,ink,2);
-    paint(`M26 ${browInner+2} Q41 ${browOuter-7} 55 ${browOuter-4}`,null,slate,1.7);
+    paint(lid,null,ink,4.7+pull);
+    paint(`M21 ${inner+5} Q43 ${base+9+4*arch} 68 ${outer+6}`,null,'#5b839966',1.8);
+    const crown=(browInner+browOuter)/2-browCurve;
+    const brow=paint(`M${browStart} ${browInner} Q43 ${crown} 75 ${browOuter}
+      Q44 ${crown+12} ${browStart+2} ${browInner+9+2*pull}Z`,ink,ink,2);
+    // Follow the same quadratic for the subtle inlay on the brow.
+    ctx.save();
+    ctx.clip(brow);
+    ctx.globalAlpha=.72;
+    paint(`M${browStart+3} ${browInner+3} Q43 ${crown+4} 68 ${browOuter+1}`,null,slate,1.4);
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha=.62*pull;
+    paint(`M5 111 Q6 102 ${8+4*pull} 98`,null,slate,1.8);
+    ctx.globalAlpha=.5*arch;
+    paint(`M11 77 Q26 72 44 82`,null,slate,1.6);
+    ctx.restore();
     const cheekY=169-half.cheek*10;
     oval(63,cheekY,17+f.cheekPuff*4,5+f.cheekPuff*3,'#58aab743');
     paint(`M55 ${cheekY} l5 -2 m4 2 l5 -2`,null,'#5d97a6',2);
@@ -126,17 +156,39 @@ function drawHead(ctx,w,h,pose,roll) {
   // Individually driven lip corners, upper lip, lower lip and jaw.
   ctx.translate(mouthX,mouthY);
   const [l,r]=halves;
-  const halfGap=gap*.5;
-  const lift=side=>-(halfGap+side.upper)*(1-.8*side.press);
-  const drop=side=>(halfGap+side.lower)*(1-.8*side.press);
-  const upper=`M${-l.width} ${l.corner} C${-l.width*.55} ${lift(l)} ${r.width*.55} ${lift(r)} ${r.width} ${r.corner}`;
-  const lips=upper+` C${r.width*.55} ${drop(r)+4} ${-l.width*.55} ${drop(l)+4} ${-l.width} ${l.corner}Z`;
+  const press=(l.press+r.press)*.5;
+  const frown=(l.frown+r.frown)*.5;
+  // Share the centreline between lips so a closed mouth can curve, pull
+  // sideways and compress without a permanent gap or a sliver of teeth.
+  function lip(side) {
+    const centre=2-5*side.frown+4*side.smile-2*side.press;
+    const space=1-.86*side.press;
+    const up=Math.max(0,gap*.47+side.upper*(1-f.mouthClose))*space;
+    const down=Math.max(0,gap*.53+side.lower*(1-f.mouthClose))*space;
+    return {top:centre-up,base:centre+down};
+  }
+  const a=lip(l), b=lip(r);
+  const x=l.width*.54, u=r.width*.54;
+  const upper=`M${-l.width} ${l.corner} C${-x} ${a.top} ${u} ${b.top} ${r.width} ${r.corner}`;
+  const lips=upper+` C${u} ${b.base} ${-x} ${a.base} ${-l.width} ${l.corner}Z`;
   const aperture=paint(lips,ink,slate,4+4*round);
   ctx.save();ctx.clip(aperture);
-  paint(`M-38 ${lift(l)-6} L38 ${lift(r)-6} L31 ${lift(r)+6} Q0 ${-halfGap+13} -31 ${lift(l)+6}Z`,ice);
-  oval(0,halfGap+4,21,10,'#4e8d9f');
+  paint(`M${-l.width} ${a.top-9} L${r.width} ${b.top-9} L${u} ${b.top+7} Q0 ${(a.top+b.top)/2+12} ${-x} ${a.top+7}Z`,ice);
+  oval(0,(a.base+b.base)/2+4,21,10,'#4e8d9f');
   ctx.restore();
-  paint(upper,null,ink,3);
+  paint(upper,null,ink,3.8+2.2*press);
+  // A tense mouth has short folds at the corners. The lower lip lifts
+  // against the chin as the corners fall, independently of jaw opening.
+  ctx.save();
+  ctx.globalAlpha=.6*Math.min(1,press+frown+f.mouthShrugLower);
+  const lower=(a.base+b.base)*.38+(l.corner+r.corner)*.12+14;
+  paint(`M-13 ${lower} Q0 ${lower+5-6*frown} 13 ${lower}`,null,slate,2.4);
+  for(const side of halves) {
+    ctx.globalAlpha=.65*Math.min(1,side.press+side.frown*.5);
+    const x=side.width*side.sign, y=side.corner;
+    paint(`M${x} ${y-3} q${5*side.sign} 3 ${3*side.sign} 8`,null,slate,2);
+  }
+  ctx.restore();
   ctx.restore();ctx.restore();
 }
 
@@ -148,6 +200,11 @@ const styles = `
 .lm-face-top {display:flex;align-items:center;justify-content:space-between;padding:11px 15px;gap:7px}
 .lm-face-status {font-size:13px;color:#dcfff5;display:flex;align-items:center;gap:8px}
 .lm-face-count {color:#9edbff;font-size:12px;margin-right:auto}
+.lm-examples {display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:12px 9px;border-top:1px solid #364553;background:#121b25dd}
+.lm-examples button {height:29px;font-size:12px;padding:0 9px;border-radius:7px}
+.lm-examples button[aria-pressed=true] {color:var(--accent);border-color:#3f8474;background:#22433f}
+.lm-face.is-example .lm-face-status::before {background:#9edbff;box-shadow:0 0 0 4px #9edbff1a}
+.lm-face.is-example #neutral {display:none}
 .lm-face-tune {grid-row:4;display:flex;gap:18px;align-items:center;padding:10px 16px;border-top:1px solid #364553;background:#151e28}
 .lm-face-tune label {flex:1;min-width:0;margin:0;gap:10px;font-size:13px}
 .lm-face-tune input[type=range] {flex:1}
@@ -189,7 +246,7 @@ const styles = `
 }
 @container facial (max-width:330px) {
   .lm-face-status {font-size:11px}
-  .lm-face:not(.is-off) .lm-face-status {font-size:0;gap:0}
+  .lm-face:not(.is-off,.is-example) .lm-face-status {font-size:0;gap:0}
 }
 @container facial (max-height:405px) {
   .lm-face-top{padding-block:6px}.lm-face-main{padding-block:8px;row-gap:6px}
@@ -213,6 +270,7 @@ export function faceDemo(container) {
     </div>
     <div class="lm-face-art"><canvas role="img" aria-label="Движения глаз, бровей, губ и челюсти"></canvas></div>
     <div class="lm-face-main" aria-label="Основные показатели мимики"></div>
+    <div class="lm-examples" role="group" aria-label="Примеры мимики без камеры" hidden></div>
     <div class="lm-face-all" hidden>
       <input type="search" aria-label="Найти канал мимики" placeholder="Поиск по названию или коду">
       <div class="lm-face-list" tabindex="0" aria-label="Все коэффициенты мимики">
@@ -229,8 +287,9 @@ export function faceDemo(container) {
   const status=el('.lm-face-status'), toggle=el('button');
   const count=el('.lm-face-count');
   const primary=el('.lm-face-main'), art=el('.lm-face-art');
+  const choices=el('.lm-examples');
   const all=el('.lm-face-all'), search=el('input'), list=el('.lm-face-list');
-  function metric(parent,key,caption) {
+  function metric(parent,key,caption,...alternatives) {
     const row=document.createElement('div');
     row.className='lm-face-metric';
     row.title=faceChannelLabel(key)+' · '+key;
@@ -239,16 +298,66 @@ export function faceDemo(container) {
     parent.append(row);
     const value=row.querySelector('output');
     const meter=row.querySelector('.lm-face-meter');
-    return {row,key,render(amount,found){
+    const text=row.querySelector('span');
+    let active=key;
+    return {row,render(values,found){
+      // Avoid flickering between opposite movements on noisy samples.
+      if(alternatives.length) {
+        let next=key, label=caption;
+        for(const [name,title] of alternatives) {
+          if(values[name]>values[next] && values[name]>.04) {
+            next=name;
+            label=title;
+          }
+        }
+        if(active!==next && (values[active]<.04 || values[next]>values[active]+.04)) {
+          active=next;
+          text.textContent=label;
+          row.title=faceChannelLabel(active)+' · '+active;
+        }
+      }
+      const amount=values[active];
       const next=found ? Math.round(amount*100)+'%' : '—';
       if(value.textContent===next) return;
       value.textContent=next;
       meter.style.setProperty('--amount',found?amount:0);
     }};
   }
-  const quick=main.map(([key,caption])=>metric(primary,key,caption));
+  const quick=main.map(item=>metric(primary,...item));
   const rows=FACE_NAMES.map(key=>metric(list,key,faceChannelLabel(key)));
   let found=false, pose=facePose(null), disposed=false, roll=0;
+  let gain=0, selected=0, animation;
+  function showExample(animate=false) {
+    cancelAnimationFrame(animation);
+    const [name,values]=examples[selected];
+    status.textContent='Пример · '+name;
+    count.textContent='';
+    roll=0;
+    [...choices.children].forEach((button,i)=>button.ariaPressed=String(i===selected));
+    const from=pose.values;
+    const to=facePose(Object.fromEntries(Object.entries(values).map(([key,v])=>[key,v*gain])));
+    const start=performance.now();
+    const duration=animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 260 : 0;
+    function transition(now) {
+      if(now-start>=duration) pose=to;
+      else {
+        const t=Math.max(0,(now-start)/duration), s=t*t*(3-2*t);
+        const blend={};
+        for(const key of FACE_NAMES) blend[key]=from[key]+(to.values[key]-from[key])*s;
+        pose=facePose(blend);
+        animation=requestAnimationFrame(transition);
+      }
+      refresh();
+    }
+    transition(start);
+  }
+  examples.forEach(([name],i)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=name;
+    button.onclick=()=>{selected=i;showExample(true)};
+    choices.append(button);
+  });
   function paint() {
     if(disposed || !all.hidden || !ctx || container.hidden) return;
     const rect=art.getBoundingClientRect();
@@ -263,13 +372,15 @@ export function faceDemo(container) {
   function refresh() {
     if(disposed || container.hidden) return;
     for(const entry of all.hidden?quick:rows) {
-      if(!entry.row.hidden) entry.render(pose.values[entry.key],found);
+      if(!entry.row.hidden) entry.render(pose.values,found || gain>0);
     }
     paint();
   }
   function expand(show) {
     all.hidden=!show;
-    primary.hidden=art.hidden=show;
+    primary.hidden=show || gain>0;
+    choices.hidden=show || !gain;
+    art.hidden=show;
     toggle.setAttribute('aria-expanded',String(show));
     toggle.textContent=show?'К лицу':'Все каналы · '+FACE_NAMES.length;
     refresh();
@@ -299,8 +410,25 @@ export function faceDemo(container) {
   observer.observe(art);
   paint();
   return {
+    examples(strength) {
+      if(strength===gain) return;
+      gain=strength;
+      panel.classList.toggle('is-example',gain>0);
+      panel.classList.toggle('is-off',!gain);
+      choices.hidden=!all.hidden || !gain;
+      primary.hidden=!all.hidden || gain>0;
+      found=false;
+      if(gain) showExample();
+      else {
+        cancelAnimationFrame(animation);
+        status.textContent='Лицо не найдено';
+        pose=facePose(null);
+        refresh();
+      }
+    },
     update(face,xy) {
       if(disposed) return;
+      if(gain) return refresh();
       const active=!!face && FACE_NAMES.some(key=>Number.isFinite(face[key]));
       const text=active && xy ? xy.length/2+' точек' : '';
       roll=active ? Math.max(-.55,Math.min(.55,eyeLine(xy)?.roll??0)) : 0;
@@ -315,6 +443,7 @@ export function faceDemo(container) {
     },
     dispose() {
       disposed=true;
+      cancelAnimationFrame(animation);
       observer.disconnect();
       panel.remove();
     }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FACE_NAMES} from '../src/face.js';
-import {facePose,faceChannelLabel} from '../src/face-demo.js';
+import {facePose,faceChannelLabel,examples} from '../src/face-demo.js';
 
 test('the face inspector names all 51 channels in Russian and bounds invalid samples',()=>{
   const keys=Object.keys(facePose(null).values);
@@ -29,6 +29,27 @@ test('each eye blinks and looks independently of the other',()=>{
   assert.equal(right.gazeX*right.sign,left.gazeX*left.sign);
   assert.ok(right.gazeY>0 && left.gazeY===0);
   assert.ok(right.open>left.open);
+});
+
+test('example poses use ordinary tracking channels and keep both closed-mouth expressions distinct',()=>{
+  const poses=Object.fromEntries(examples.map(([label,values])=>{
+    for(const key of Object.keys(values)) assert.ok(FACE_NAMES.includes(key));
+    const pose=facePose(values);
+    for(const [key,value] of Object.entries(values)) assert.equal(pose.values[key],value);
+    return [label,pose];
+  }));
+  const angry=poses['Злость'], sad=poses['Грусть'], neutral=poses['Покой'];
+  assert.equal(angry.gap,0);
+  assert.equal(sad.gap,0);
+  for(const i of [0,1]) {
+    const a=angry.halves[i], s=sad.halves[i], n=neutral.halves[i];
+    assert.ok(a.slant>.7 && s.slant<-.7 && n.slant===0);
+    assert.ok(a.press>s.press && a.corner<s.corner);
+    assert.ok(a.browStart<n.browStart && a.browInner>a.browOuter+20);
+    assert.ok(s.browInner<s.browOuter-20 && s.corner>n.corner+15);
+    assert.ok(poses['Улыбка'].halves[i].corner<n.corner-15);
+    assert.ok(poses['Удивление'].halves[i].open>n.open);
+  }
 });
 
 test('jaw, smile corners, cheeks, eyebrows and nose move independently',()=>{

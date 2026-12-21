@@ -4,6 +4,7 @@ import {readMesh,neutralFace,expressions} from '../src/face-mesh.js';
 import {FACE_NAMES} from '../src/face.js';
 import {drawFace} from '../src/face-overlay.js';
 import {to2D} from '../src/screen.js';
+import {facePose} from '../src/face.js';
 
 function mesh() {
   const p=Array.from({length:478},()=>({x:0,y:0,z:0}));
@@ -21,6 +22,10 @@ function mesh() {
   put([159,160,158,385,386,387],0,-.045);
   put([145,144,153,380,374,373],0,.045);
   put([107,66,105,63,336,296,334,293],0,-.19);
+  put([55,107],-.12,-.19);
+  put([285,336],.12,-.19);
+  put([37,267],0,.44);
+  put([84,314],0,.56);
   put([2],0,.3);
   put([13,14,82,87,312,317],0,.5);
   put([291],.25,.5);
@@ -85,6 +90,36 @@ test('a raised upper lip moves independently of the mouth corners',()=>{
   assert.equal(face.mouthUpperUpRight,0);
   assert.equal(face.mouthFrownLeft,0);
   assert.equal(face.mouthFrownRight,0);
+});
+
+test('lowered and converging brows, pressure and lip curvature reach the face even with weak scores',()=>{
+  const p=mesh(), neutral=neutralFace([read(p)]);
+  for(const i of [107,66,296,336]) p[i].y+=.028;
+  for(const i of [55,107,285,336]) p[i].x*=.75;
+  for(const i of [84,314]) p[i].y-=.052;
+  const angry=expressions(read(p,{browDownLeft:.04},-.21,112,1.7),neutral);
+  assert.ok(angry.mouthPressLeft>.5 && angry.mouthPressRight>.5);
+  assert.ok(angry.browDownRight>.7 && angry.browDownLeft>.7);
+  assert.equal(angry.browInnerUp,0);
+  assert.ok(facePose(angry).halves.every(h=>h.browInner>h.browOuter+20 && h.slant>.7));
+  for(const i of [107,66,296,336]) p[i].y=-.245;
+  for(const i of [61,291]) p[i].y+=.068;
+  const sad=expressions(read(p),neutral);
+  assert.ok(sad.browInnerUp>.8 && sad.browDownLeft===0 && sad.browDownRight===0);
+  assert.ok(sad.mouthFrownRight>.8 && sad.mouthFrownLeft>.8);
+  assert.ok(facePose(sad).halves.every(h=>h.browInner<h.browOuter-20 && h.slant<-.7 && h.corner>18));
+  const raw=expressions(read(p));
+  assert.ok(raw.mouthFrownRight>.4 && raw.mouthFrownLeft>.4);
+});
+
+test('whole mouth translation and speech do not produce a false frown',()=>{
+  const p=mesh(), neutral=neutralFace([read(p)]);
+  for(const i of [61,291,13,14,82,87,312,317]) p[i].y+=.08;
+  const shifted=expressions(read(p),neutral);
+  assert.equal(shifted.mouthFrownLeft,0);
+  for(const i of [14,87,317]) p[i].y+=.22;
+  const speech=expressions(read(p),neutral);
+  assert.ok(speech.jawOpen>.5 && speech.mouthFrownRight===0 && speech.mouthPressLeft===0);
 });
 
 test('personal rest cancels bias, keeps asymmetric brows, lips and gaze independent',()=>{

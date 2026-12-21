@@ -40,5 +40,21 @@ func verify() -> void:
 	motion.weight = 0.0
 	motion.seek(0.5)
 	assert(is_equal_approx(motion.left_eye.scale.y, 1.0))
+	motion.weight = 1.0
+	motion.seek(2.85)
+	var brow: Line2D = scene.brows.Left
+	var lips: Polygon2D = motion.mouth
+	var eyes: Polygon2D = motion.left_eye
+	assert(brow.points[0].y > brow.points[1].y)
+	assert(eyes.polygon[0].y < 0)
+	var pressed := lips.polygon[12].y
+	motion.seek(4.35)
+	assert(brow.points[0].y < brow.points[1].y)
+	assert(eyes.polygon[0].y > 0)
+	assert(lips.polygon[0].y > lips.polygon[12].y and lips.polygon[12].y > pressed)
+	motion.weight = 0.0
+	motion.seek(4.35)
+	assert(is_equal_approx(brow.points[0].y, brow.points[1].y))
+	assert(is_zero_approx(lips.polygon[0].y))
 	print("Godot 2D rig, fingers, face, AnimationPlayer, weights and remapping OK")
 	quit()

@@ -73,6 +73,7 @@ neutralButton.onclick=()=>{
 strength.oninput=()=>{
   strength.style.setProperty('--fill',100*(strength.value-strength.min)/(strength.max-strength.min)+'%');
   $('gainValue').value=strength.value+'%';
+  if(source==='file' && !file) demo.examples(strength.value/100);
 };
 strength.onchange=tuneFace;
 strength.oninput();
@@ -116,6 +117,7 @@ function showDevice() {
 }
 function controls() {
   const camera=source!=='file';
+  demo.examples(!camera && !file ? strength.value/100 : 0);
   const active=camera && source!=='setup';
   const busy=!!controller || saving || loading || computing;
   const locked=busy || active;

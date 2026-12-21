@@ -46,6 +46,9 @@ export function faceTracks(frames, smoothing=.35) {
 }
 
 const limit = n=>Math.min(1,Math.max(0,n));
+// A softer response near the extreme makes small brow and lip changes
+// legible on a small puppet without changing the recorded coefficients.
+const bend = x=>x*(1.7-.7*x);
 
 // Convert all coefficients into bounded screen-space controls. The renderer
 // never needs a GPU context and can share the camera or timeline sample.
@@ -62,23 +65,36 @@ export function facePose(sample) {
   const mouthX=jawX*.7+12*(f.mouthLeft-f.mouthRight);
   const mouthY=207+jawY*.36-5*(f.mouthShrugLower+f.mouthShrugUpper)+3*f.mouthRollLower;
   const gap=(40*f.jawOpen+12*f.mouthFunnel)*(1-f.mouthClose);
+  const lift=bend(f.browInnerUp);
   const halves=['Right','Left'].map((side,i)=>{
     const v=name=>f[name+side];
-    const squint=v('eyeSquint')+.36*v('cheekSquint');
+    const smile=bend(v('mouthSmile'));
+    const frown=bend(v('mouthFrown'))*(1-.7*smile);
+    const press=bend(v('mouthPress'));
+    const outer=bend(v('browOuterUp'));
+    // Separate drawing the brows together from lifting their inner ends.
+    // Lifting both ends together (surprise) should leave the lids level.
+    const pull=bend(v('browDown'))*(1-.85*lift);
+    const arch=limit(lift*(1-outer)+.38*frown*(1-pull));
+    const slant=pull-arch;
+    const cheek=limit(v('cheekSquint')+.26*smile);
+    const squint=limit(v('eyeSquint')+.36*cheek);
     const blink=limit(1.13*v('eyeBlink'));
-    const open=(1-blink)*Math.max(.16,1+.54*v('eyeWide')-.74*squint);
+    const open=(1-blink)*Math.max(.16,1+.54*v('eyeWide')-.63*squint-.2*pull-.15*arch);
     return {
-      sign:i===0?-1:1, open, blink, squint,
+      sign:i===0?-1:1, open, blink, squint, pull, arch, slant,
       gazeX:13*(v('eyeLookOut')-v('eyeLookIn')),
       gazeY:9*(v('eyeLookDown')-v('eyeLookUp')),
-      browInner:103-19*f.browInnerUp+15*v('browDown'),
-      browOuter:103-21*v('browOuterUp')+8*v('browDown'),
-      cheek:v('cheekSquint'), nose:v('noseSneer'),
-      width:37-23*round+12*v('mouthStretch')+6*v('mouthDimple')+6*v('mouthSmile'),
-      corner:2+18*v('mouthFrown')-26*v('mouthSmile')-5*v('mouthDimple'),
+      browInner:102-20*lift+19*pull-4*arch,
+      browOuter:102-20*outer-10*pull+11*arch,
+      browStart:16-7*pull-3*arch,
+      browCurve:15-12*pull-10*arch+2*outer,
+      cheek, nose:limit(v('noseSneer')+.26*pull*squint),
+      width:37-23*round+12*v('mouthStretch')+6*v('mouthDimple')+8*smile+4*press,
+      corner:2+23*frown-25*smile-5*v('mouthDimple')+4*pull*press,
       upper:6*v('mouthUpperUp')+4*f.mouthShrugUpper-3*f.mouthRollUpper,
       lower:8*v('mouthLowerDown')-4*f.mouthShrugLower-3*f.mouthRollLower,
-      press:v('mouthPress')
+      press, frown, smile
     };
   });
   return {values,jawX,jawY,mouthX,mouthY,round,gap,halves};

@@ -187,18 +187,31 @@ export function draw2D(canvas, frame) {
   const {halves,mouthX,gap}=facePose(face);
   const [right,left]=halves;
   const lipX=half=>.26*(mouthX+half.sign*half.width);
-  const lipY=half=>-18+.24*half.corner;
+  const lipY=half=>-18+.30*half.corner;
+  const centre=-17-2*(left.frown+right.frown)+left.smile+right.smile;
+  const press=(left.press+right.press)*.5;
   ctx.beginPath();
   ctx.moveTo(lipX(right),lipY(right));
-  ctx.quadraticCurveTo(.26*mouthX,-17,lipX(left),lipY(left));
-  ctx.quadraticCurveTo(.26*mouthX,-17+gap*.45,lipX(right),lipY(right));
+  ctx.quadraticCurveTo(.26*mouthX,centre,lipX(left),lipY(left));
+  ctx.quadraticCurveTo(.26*mouthX,centre+gap*.45*(1-.82*press),lipX(right),lipY(right));
   ctx.fillStyle=ctx.strokeStyle=mint;
-  ctx.lineWidth=3;
+  ctx.lineWidth=2.6+1.4*press;
   ctx.fill(); ctx.stroke();
-  for(const {sign,open,blink,gazeX,gazeY,browInner,browOuter} of halves) {
-    const x=14*sign;
-    oval(x+sign*gazeX*.25,-33+gazeY*.21,4+blink,6*open+.75,mint);
-    limb(x-6*sign,-45+(browInner-103)*.27,x+6*sign,-45+(browOuter-103)*.27,2.4,ice);
+  for(const {sign,open,gazeX,gazeY,browInner,browOuter,browStart,slant,pull} of halves) {
+    ctx.save();
+    ctx.scale(sign,1);
+    // The top edge follows the brow; a rounded lower lid flattens in a blink.
+    const cy=-33+gazeY*.18, cx=14+gazeX*.2;
+    const inner=cy+2.7*slant, outer=cy-2.7*slant;
+    ctx.beginPath();
+    ctx.moveTo(cx-5.3,inner);
+    const top=cy-open*(8-4*Math.abs(slant));
+    ctx.bezierCurveTo(cx-5,top+2*slant,cx+5,top-2*slant,cx+5.3,outer);
+    ctx.bezierCurveTo(cx+5,cy+open*8-2*slant,cx-5,cy+open*8+2*slant,cx-5.3,inner);
+    ctx.lineWidth=1.5;
+    ctx.fill();ctx.stroke();
+    limb(browStart*.44,-46+(browInner-102)*.32,22,-46+(browOuter-102)*.32,2.8+pull,ice);
+    ctx.restore();
   }
   ctx.restore();
 

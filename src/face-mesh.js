@@ -51,7 +51,11 @@ function measure(p,aspect) {
     shift:(dx(291,2)+dx(61,2))/2,
     upperLeft:dy(312,2), upperRight:dy(82,2),
     lowerLeft:dy(317,2), lowerRight:dy(87,2),
-    centre:dy(13,2), cornerRight:dy(61,2), cornerLeft:dy(291,2)
+    centre:dy(13,2), seam:(dy(13,2)+dy(14,2))/2,
+    cornerRight:dy(61,2), cornerLeft:dy(291,2),
+    // Measure brow contraction independently of eye closure and head scale.
+    browSpan:(dx(336,107)+dx(285,55))/2,
+    lipRight:dy(84,37), lipLeft:dy(314,267)
   };
   if(!(f.width>.16 && f.width<1 && f.gap>-.04 && f.gap<.8)) return;
   function eye(side,a,b,aperture,inner,outer,iris) {
@@ -105,9 +109,11 @@ export function expressions(frame,neutral,gain=1) {
   }
   if(f) {
     const gap=Math.max(0,f.gap-(ref?.gap??.008));
+    const shut=1-clamp(gap/.12);
+    const pinch=ref ? clamp((ref.browSpan-f.browSpan-.012)/.065) : 0;
     raise('jawOpen',(gap-.008)/.38);
     // A wide visible gap must not be hidden by a spurious mouthClose.
-    out.mouthClose*=1-clamp(gap/.12);
+    out.mouthClose*=shut;
     if(ref) {
       const change=f.width-ref.width;
       const shift=f.shift-ref.shift;
@@ -127,13 +133,20 @@ export function expressions(frame,neutral,gain=1) {
           raise('eyeWide'+side,(lid-.37)/.15);
           raise('browOuterUp'+side,(f['outer'+side]-.28)/.12);
           raise('browDown'+side,(.135-f['inner'+side])/.085);
+          const angle=f['outer'+side]-f['inner'+side];
+          raise('browDown'+side,(angle-.085)/.09);
+          raise('browInnerUp',(-angle-.055)/.10);
         } else {
           raise('eyeWide'+side,(lid-open-.025)/.16);
           raise('eyeSquint'+side,(drop-.12)*.85);
           const inner=f['inner'+side]-ref['inner'+side];
           const outer=f['outer'+side]-ref['outer'+side];
           raise('browOuterUp'+side,(outer-.012)/.085);
-          raise('browDown'+side,(-inner-.012)/.065);
+          // Contraction alone also occurs with raised brows. Reinforce a
+          // furrow only when the inner ends actually move down.
+          const angle=clamp((outer-inner-.012)/.065);
+          const lowering=clamp((-inner-.007)/.055);
+          raise('browDown'+side,lowering*(1+.45*angle)+.55*pinch*clamp(-inner/.025));
           if(lid>.12 && f['irisX'+side]!=null && ref['irisX'+side]!=null) {
             const h=(f['irisX'+side]-ref['irisX'+side])*(side==='Left'?1:-1);
             const v=f['irisY'+side]-ref['irisY'+side];
@@ -146,8 +159,15 @@ export function expressions(frame,neutral,gain=1) {
       }
       const lift=(ref?.['corner'+side]??f.centre)-f['corner'+side];
       raise('mouthSmile'+side,(lift-(ref ? .012 : .035))/.085);
+      // Measure curvature as well as displacement. A translating jaw must
+      // not turn a closed mouth into a frown during speech.
+      const curve=f['corner'+side]-f.seam;
+      const bend=ref ? curve-(ref['corner'+side]-ref.seam) : curve;
+      const drop=ref ? Math.min(-lift,bend+.006) : bend;
+      raise('mouthFrown'+side,((drop-(ref ? .009 : .035))/.068)*shut);
       if(ref) {
-        raise('mouthFrown'+side,(-lift-.018)/.085);
+        const thickness=ref['lip'+side]-f['lip'+side]-Math.max(0,ref.gap);
+        raise('mouthPress'+side,shut*(thickness-.018)/.06);
         raise('mouthUpperUp'+side,(ref['upper'+side]-f['upper'+side]-.015)/.08);
         // Most vertical travel of the lower lip is already in jawOpen.
         const lower=f['lower'+side]-ref['lower'+side]-.8*gap;
@@ -155,8 +175,11 @@ export function expressions(frame,neutral,gain=1) {
       }
     }
     const height=(f.innerLeft+f.innerRight)/2;
-    const base=ref ? (ref.innerLeft+ref.innerRight)/2+.01 : .27;
-    raise('browInnerUp',(height-base)/(ref ? .08 : .12));
+    if(ref) {
+      const rise=height-(ref.innerLeft+ref.innerRight)/2;
+      const outer=(f.outerLeft+f.outerRight-ref.outerLeft-ref.outerRight)/2;
+      raise('browInnerUp',clamp((rise-.006)/.055)*(1+.5*clamp((rise-outer-.012)/.05)));
+    } else raise('browInnerUp',(height-.27)/.12);
   }
   for(const name of FACE_NAMES) out[name]=clamp(out[name]*gain);
   return out;

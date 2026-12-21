@@ -9,6 +9,7 @@ const SEA := Color("#44758c")
 var skeleton := Skeleton2D.new()
 var motion := Motion.new()
 var info := Label.new()
+var brows := {}
 
 
 func _ready() -> void:
@@ -57,6 +58,16 @@ func _ready() -> void:
 	motion.left_eye = oval(head, Vector2(21, -6), 6, 12, MINT)
 	motion.right_eye = oval(head, Vector2(-21, -6), 6, 12, MINT)
 	motion.mouth = oval(head, Vector2(0, 19), 13, 3, MINT)
+	for side in ["Left", "Right"]:
+		var brow := Line2D.new()
+		brow.default_color = WHITE
+		brow.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		brow.end_cap_mode = Line2D.LINE_CAP_ROUND
+		brow.antialiased = true
+		head.add_child(brow)
+		brows[side] = brow
+	motion.face_sample.connect(express)
+	express({})
 	idle_animation(chest)
 	motion.skeleton = skeleton
 	motion.torso_pixels = 109.0
@@ -72,6 +83,54 @@ func _ready() -> void:
 	help.text = "Пробел    Пауза       ← →    Кадр       ↑ ↓    Вес движения       R    Открыть motion.json заново"
 	help.modulate = Color("#adc8e4")
 	add_child(help)
+
+
+# The adapter handles blink, jaw and smile scale. Shape the example polygons
+# in local coordinates so users can still bind ordinary sprites unchanged.
+func bend(value: float) -> float:
+	var v := clampf(value * motion.weight, 0, 1)
+	return v * (1.7 - 0.7 * v)
+
+
+func express(face: Dictionary) -> void:
+	var lift := bend(face.get("browInnerUp", 0.0))
+	var corners := []
+	var tension := 0.0
+	for side in ["Right", "Left"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var smile := bend(face.get("mouthSmile" + side, 0.0))
+		var frown := bend(face.get("mouthFrown" + side, 0.0)) * (1 - 0.7 * smile)
+		var press := bend(face.get("mouthPress" + side, 0.0))
+		var outer := bend(face.get("browOuterUp" + side, 0.0))
+		var pull := bend(face.get("browDown" + side, 0.0)) * (1 - 0.85 * lift)
+		var arch := minf(1, lift * (1 - outer) + 0.38 * frown * (1 - pull))
+		var slope := pull - arch
+		var brow: Line2D = brows[side]
+		brow.width = 3.5 + 1.3 * pull
+		brow.points = PackedVector2Array([
+			Vector2(s * (10 - 4 * pull), -23 + 9 * pull - 8 * lift - 2 * arch),
+			Vector2(s * 32, -23 - 5 * outer - 4 * pull + 6 * arch)])
+		var eye: Polygon2D = motion.left_eye if s > 0 else motion.right_eye
+		var wide := bend(face.get("eyeWide" + side, 0.0))
+		var squint := bend(face.get("eyeSquint" + side, 0.0))
+		var h := 10 + 3 * wide - 5 * squint - 2 * absf(slope)
+		var path := PackedVector2Array()
+		for i in 32:
+			var p := Vector2.from_angle(i * TAU / 32)
+			path.append(Vector2(8 * p.x, h * p.y - s * p.x * 5 * slope))
+		eye.polygon = path
+		corners.append(10 * frown - 9 * smile + 2 * press * pull)
+		tension += press * 0.5
+
+	var lips: Polygon2D = motion.mouth
+	var curve := PackedVector2Array()
+	# Compensate for jaw scale so opening the mouth doesn't move its corners.
+	for i in 48:
+		var p := Vector2.from_angle(i * TAU / 48)
+		var corner: float = corners[1 if p.x > 0 else 0]
+		var y := corner * p.x * p.x / lips.scale.y + 2.8 * p.y * (1 - 0.46 * tension)
+		curve.append(Vector2(16 * p.x, y))
+	lips.polygon = curve
 
 
 func bone(parent: Node2D, id: String, offset: Vector2) -> Bone2D:

@@ -8,3 +8,5 @@ assets/*.task
 *.mp4
 *.webm
 *.mov
+__pycache__/
+*.pyc

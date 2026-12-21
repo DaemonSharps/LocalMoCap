@@ -4,6 +4,35 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {makeRig} from './rig.js';
 import {makeModel} from './export.js';
 
+// Live samples contain one key per active track. Reuse bindings directly
+// instead of building and caching a new AnimationAction on every update.
+export function liveBindings(model) {
+  const active=new Map();
+  function apply(tracks) {
+    for (const track of tracks) {
+      let entry=active.get(track.name);
+      if (!entry) {
+        const binding=T.PropertyBinding.create(model,track.name);
+        const rest=new Array(track.values.length);
+        binding.getValue(rest,0);
+        entry={binding,rest};
+        active.set(track.name,entry);
+      }
+      entry.binding.setValue(track.values,0);
+      entry.updated=true;
+    }
+    for (const [name,entry] of active) {
+      if (!entry.updated) {
+        entry.binding.setValue(entry.rest,0);
+        entry.binding.unbind();
+        active.delete(name);
+      }
+      entry.updated=false;
+    }
+  }
+  return apply;
+}
+
 export function preview(stage) {
   const renderer = new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:"high-performance"});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio));
@@ -23,16 +52,25 @@ export function preview(stage) {
   rim.position.set(-1,1,-2);
   scene.add(grid,key,rim,new T.HemisphereLight(0xffffff,0xc0daff,1.7));
 
-  let model, bones, mixer, clip, group, showing=false;
+  let model, bones, mixer, clip, group, applyLive, showing=false;
+  function stop() {
+    if (clip) {
+      mixer.stopAllAction();
+      mixer.uncacheClip(clip);
+      clip=null;
+    }
+  }
   const builtIn = makeModel(makeRig());
   function setModel(source) {
     if (model) {
-      mixer.stopAllAction();
+      stop();
+      applyLive([]);
       scene.remove(group,bones);
       bones.dispose();
     }
     clip=null;
     model=source ? clone(source) : builtIn;
+    applyLive=liveBindings(model);
     group=new T.Group();
     group.add(model);
     if(source) {
@@ -87,12 +125,15 @@ export function preview(stage) {
       return bones.visible;
     },
     setClip(next){
-      if(clip) {
-        mixer.stopAllAction();
-        mixer.uncacheClip(clip);
-      }
+      stop();
+      applyLive([]);
       clip=next;
       if(clip) mixer.clipAction(clip).play();
+      render();
+    },
+    live(tracks) {
+      stop();
+      applyLive(tracks);
       render();
     },
     seek(t){

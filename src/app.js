@@ -1,3 +1,5 @@
+import {webcam, sampleIndex} from './camera.js';
+import {livePreview} from './live-preview.js';
 import {analyze} from './detect.js';
 import {preview} from './preview.js';
 import {solve,solveAccelerated,makeRig} from './rig.js';
@@ -12,7 +14,10 @@ const $ = id=> document.getElementById(id);
 const video=$('video'), marks=$('marks'), run=$('run'), timeline=$('time');
 const rates=[...$('rates').children];
 let view, file, frames, solution, controller, loading=false, saving=false;
-let analyzedFps, flatMotion, inference, fallback='', computing=false;
+let flatMotion, inference, fallback='', computing=false;
+let source='file', beforeCamera, recording, cameraResult;
+let motionTime=0,motionStart=null,motionRAF;
+const motionOnly=()=>recording && !recording.blob;
 const flat=$('flat');
 const settings=()=>({smoothing:$('smooth').value/100, travel:$('travel').checked,ground:$('ground').checked});
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')+'.'+Math.floor(t*10)%10;
@@ -31,30 +36,130 @@ try {
 }
 
 const character=layers(view,refresh,value=>{
-  video.pause();
+  pausePlayback();
   loading=value;
   controls();
 },status);
+
+const live=livePreview(view,character,flat);
+function acquisition() {
+  const markers=$('tape').checked ? {left:$('leftTape').value,right:$('rightTape').value,strength:.65} : null;
+  return {fps:fps(), fingers:$('fingers').checked,face:$('face').checked,mode:$('device').value,markers};
+}
 
 function showDevice() {
   const hardware=getAdapter();
   const mode=$('device').value;
   const device=inference || (mode==='auto'?(hardware.available?'GPU':'CPU'):mode);
   const isSoft=device==='GPU' && !hardware.available;
-  $('engine').textContent=(isSoft?'Программный WebGL':device)+(solution?.filteredOnGPU?' + WebGPU':'');
+  $('engine').textContent=(isSoft?'Программный WebGL':device)+(source==='file' && solution?.filteredOnGPU?' + WebGPU':'');
   $('engine').title='Адаптер · '+hardware.name+'\nMediaPipe · '+device+
-    (fallback?' · '+fallback:'')+(solution?'\nСглаживание костей · '+(!settings().smoothing?'выкл.':solution.filteredOnGPU?'WebGPU':'CPU'):'');
+    (fallback?' · '+fallback:'')+(source==='file' && solution?'\nСглаживание костей · '+(!settings().smoothing?'выкл.':solution.filteredOnGPU?'WebGPU':'CPU'):'');
 }
 function controls() {
+  const camera=source!=='file';
+  const active=camera && source!=='setup';
   const busy=!!controller || saving || loading || computing;
-  for(const el of [...rates,$('open'),$('replace'),$('fingers'),$('travel'),$('ground'),$('smooth'),$('device'),$('tape'),$('face'),$('leftTape'),$('rightTape'),$('addActor'),$('chooseActor'),$('removeActor'),$('weight'),$('base'),$('mask'),$('editMap')]) el.disabled=busy;
-  run.disabled=!file || loading || saving || computing;
+  const locked=busy || active;
+  for(const el of [...rates,$('open'),$('replace'),$('fingers'),$('device'),$('tape'),$('face'),$('leftTape'),$('rightTape'),$('addActor'),$('chooseActor'),$('removeActor')])
+    el.disabled=locked;
+  for(const id of ['travel','ground','smooth','weight','base','mask','editMap'])
+    $(id).disabled=busy || (active && source!=='preview');
+  $('connectCamera').disabled=busy;
+  $('cameraMode').disabled=busy;
+  $('fileMode').disabled=busy || ['recording','finishing'].includes(source);
+  run.hidden=camera || !!motionOnly();
+  run.disabled=!file || loading || saving || computing || camera;
   run.querySelector('span').textContent=controller?'Отменить':solution?'Повторить захват':'Начать захват';
+  $('downloads').hidden=camera;
   $('export').disabled=!solution || busy || !character.ready;
   $('json').disabled=!flatMotion || busy;
-  $('play').disabled=timeline.disabled=!file || busy;
+  $('saveVideo').hidden=!recording?.blob;
+  $('saveVideo').disabled=busy;
+  $('play').disabled=timeline.disabled=!file || busy || camera;
   $('progress').hidden=!controller;
+  $('empty').hidden=camera || !!file;
+  $('replace').hidden=camera || !file;
+  $('fileInfo').hidden=camera;
+  video.hidden=camera || !file || !!motionOnly();
+  $('motionOnly').hidden=camera || !motionOnly();
 }
+
+function showSource(phase) {
+  source=phase;
+  marks.hidden=true;
+  if(phase==='file') {
+    const saved=cameraResult || beforeCamera;
+    inference=saved.mode;
+    fallback=saved.reason;
+    status(saved.message,saved.error);
+    cameraResult=beforeCamera=null;
+    if(file) {
+      marks.width=recording?.width || video.videoWidth;
+      marks.height=recording?.height || video.videoHeight;
+    }
+    refresh();
+    if(saved.settingsChanged && frames) rebuild();
+  } else {
+    if(phase==='setup' || phase==='opening') {
+      inference=null;
+      fallback='';
+    }
+    controls();
+    showDevice();
+  }
+}
+
+async function finishCamera(take,count,reason) {
+  const {duration,blob}=take;
+  if(count<2) throw new Error('В записи меньше двух кадров. Попробуйте более длинный дубль.');
+  let result,flat,problem;
+  try {
+    ({result,flat}=await calculate(take.frames,inference));
+  } catch(e) {
+    if(!blob) throw e;
+    problem=e.message;
+  }
+  const name='Camera-'+new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')+'.webm';
+  const message=[reason,'Камера · '+count+' кадров · '+duration.toFixed(1)+' с · '+(count/duration).toFixed(1)+' FPS',
+    problem || (!blob?'Видео недоступно. Движение сохранено.':'Проверьте запись и скачайте нужные файлы.')].filter(Boolean).join('\n');
+  cameraResult={mode:inference,reason:fallback,message,error:!!problem};
+  recording={blob,duration,width:marks.width,height:marks.height};
+  frames=result?take.frames:null;
+  solution=result;
+  flatMotion=flat;
+  file=blob?new File([blob],name,{type:'video/webm'}):{name};
+  motionTime=0;
+  $('fileInfo').textContent=blob?name:'Запись движения';
+  timeline.max=duration;
+  $('end').textContent=fmt(duration);
+  if(video.src) URL.revokeObjectURL(video.src);
+  video.removeAttribute('src');
+  video.load();
+  if(blob) video.src=URL.createObjectURL(file);
+}
+
+webcam({
+  onStart(){
+    pausePlayback();
+    beforeCamera={mode:inference,reason:fallback,message:$('status').textContent,error:$('status').classList.contains('error')};
+    inference=null;
+    fallback='';
+    view?.setClip(null);
+    if(!flat.hidden) draw2D(flat);
+  },
+  onReset(){live.reset()},
+  onState:showSource,
+  onResult:finishCamera,
+  options:acquisition,
+  report(mode,reason){inference=mode;fallback=reason;showDevice()},
+  onFrame(sample,w,h){
+    if(marks.width!==w || marks.height!==h) {marks.width=w;marks.height=h}
+    draw(sample);
+    live.update(sample,settings());
+  },
+  status,fmt
+});
 
 function mode2D(enabled) {
   $('stage').style.visibility=enabled?'hidden':'';
@@ -79,7 +184,7 @@ $('home').onclick=()=>view.reset();
 $('display').onclick=()=>{$('display').ariaPressed=String(view.toggle())};
 $('open').onclick=$('replace').onclick=()=>$('file').click();
 $('file').onchange=e=>{
-  load(e.target.files[0]);
+  if(source==='file') load(e.target.files[0]);
   e.target.value='';
 };
 window.ondragover=e=>{e.preventDefault();$('drop').classList.add('hover')};
@@ -89,18 +194,18 @@ window.ondrop=e=>{
   $('drop').classList.remove('hover');
   const files=[...e.dataTransfer.files];
   if(files.some(f=>/\.(glb|gltf)$/i.test(f.name))) character.load(files);
-  else load(files[0]);
+  else if(source==='file') load(files[0]);
 };
 
 function clearCapture(){
-  frames=solution=flatMotion=inference=null;
+  recording=frames=solution=flatMotion=inference=null;
   fallback='';
   refresh();
   marks.hidden=true;
 }
 function load(input) {
   if(!input || controller || saving || loading || computing) return;
-  video.pause();
+  pausePlayback();
   loading=true;
   file=input;
   clearCapture();
@@ -122,8 +227,16 @@ function badVideo() {
   status('Не удалось открыть видео. Попробуйте MP4 с кодеком H.264 или WebM.',true);
   controls();
 }
-video.onerror=badVideo;
+video.onerror=()=>{
+  if(recording && solution) {
+    recording.blob=null;
+    status('Видеодорожка недоступна. Движение можно просмотреть и скачать.',true);
+    controls();
+    sync();
+  } else badVideo();
+};
 video.onloadeddata=()=>{
+  if(recording) {sync();return}
   if(!loading) return;
   if(!video.videoWidth || !Number.isFinite(video.duration) || video.duration<=0) return badVideo();
   loading=false;
@@ -183,44 +296,72 @@ function draw(f) {
 }
 
 function sync(sample){
-  const t=video.currentTime;
+  if(source!=='file') return;
+  const t=motionOnly()?motionTime:video.currentTime;
   timeline.value=t;
   bar(timeline);
   $('current').textContent=fmt(t);
-  draw(sample || frames?.[Math.min(frames.length-1,Math.round(t*analyzedFps))]);
+  const index=sampleIndex(frames,t);
+  draw(motionOnly()?null:sample || frames?.[index]);
   view?.seek(t);
-  if(!flat.hidden) draw2D(flat,flatMotion?.frames[Math.min(flatMotion.frames.length-1,Math.round(t*analyzedFps))]);
+  if(!flat.hidden) draw2D(flat,flatMotion?.frames[index]);
+}
+function playIcon(playing) {
+  $('play').querySelector('use').setAttribute('href',playing?'#pauseIcon':'#playIcon');
 }
 function tick(){
   if(!video.paused) {sync(); requestAnimationFrame(tick)}
 }
-video.onplay=()=>{
-  $('play').querySelector('use').setAttribute('href','#pauseIcon');
-  tick();
-};
-video.onpause=()=>{
-  $('play').querySelector('use').setAttribute('href','#playIcon');
+function tickMotion(){
+  if(motionStart===null) return;
+  motionTime=Math.min(recording.duration,(performance.now()-motionStart)/1000);
   sync();
-};
+  if(motionTime>=recording.duration) pausePlayback();
+  else motionRAF=requestAnimationFrame(tickMotion);
+}
+function pausePlayback(){
+  video.pause();
+  cancelAnimationFrame(motionRAF);
+  motionStart=null;
+  playIcon(false);
+}
+video.onplay=()=>{playIcon(true);tick()};
+video.onpause=()=>{playIcon(false);sync()};
 video.onseeked=()=>{if(!controller) sync()};
 timeline.oninput=()=>{
-  video.pause();
-  video.currentTime=+timeline.value;
+  pausePlayback();
+  if(motionOnly()) motionTime=+timeline.value;
+  else video.currentTime=+timeline.value;
   sync();
 };
 $('play').onclick=async()=>{
-  if(!video.paused) return video.pause();
+  if(!video.paused || motionStart!==null) return pausePlayback();
+  if(motionOnly()) {
+    if(motionTime>=recording.duration) motionTime=0;
+    motionStart=performance.now()-motionTime*1000;
+    playIcon(true);
+    tickMotion();
+    return;
+  }
   try {await video.play()} catch(e){if(e.name!=='AbortError') status(e.message,true)}
 };
 window.onkeydown=e=>{
-  if(e.code==='Space' && !document.querySelector('dialog[open]') && !e.repeat && !['INPUT','SUMMARY','SELECT'].includes(e.target.tagName)){
+  if(document.querySelector('dialog[open]') || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+  if(['preview','countdown','recording'].includes(source) && e.code==='KeyR'){
+    e.preventDefault();
+    (source==='preview'?$('record'):$('stopRecord')).click();
+  } else if(e.code==='Space' && source==='file' && !['INPUT','SUMMARY','SELECT'].includes(e.target.tagName)){
     e.preventDefault();
     $('play').click();
   }
 };
 
 function refresh() {
-  character.apply(solution,settings());
+  if(source==='preview') {
+    live.reset();
+    return;
+  }
+  character.apply(source==='file'?solution:null,settings());
   showDevice();
   sync();
   controls();
@@ -240,6 +381,10 @@ async function calculate(data,device) {
   return {result,flat:to2D(data,result,options)};
 }
 async function rebuild() {
+  if(source!=='file') {
+    beforeCamera.settingsChanged=true;
+    return;
+  }
   if(!frames || computing || controller) return;
   computing=true;
   controls();
@@ -252,7 +397,7 @@ async function rebuild() {
   finally {computing=false;controls()}
 }
 function changedAnalysis() {
-  if(solution) status('Новые параметры применятся при повторном захвате. Для скачивания пока доступна предыдущая запись.');
+  if(source==='file' && solution) status('Новые параметры применятся при повторном захвате. Для скачивания пока доступна предыдущая запись.');
   else showDevice();
 }
 for(const button of rates) button.onclick=()=>{
@@ -280,9 +425,7 @@ run.onclick=async()=>{
   video.pause();
   controls();
   $('progress').value=0;
-  const fingers=$('fingers').checked,face=$('face').checked;
-  const markers=$('tape').checked ? {left:$('leftTape').value,right:$('rightTape').value,strength:.65} : null;
-  const rate=fps();
+  const {fingers,face,markers,fps:rate}=acquisition();
   let poses,left,right,legs,faces,tape,n;
   const oldMode=inference,oldReason=fallback;
   view?.setClip(null);
@@ -310,7 +453,6 @@ run.onclick=async()=>{
     status('Расчёт поворотов костей…');
     const {result,flat}=await calculate(data,inference);
     controller.signal.throwIfAborted();
-    analyzedFps=rate;
     solution=result;
     flatMotion=flat;
     frames=data;
@@ -343,6 +485,7 @@ function download(data,type,name) {
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
+$('saveVideo').onclick=()=>download(recording.blob,'video/webm',file.name);
 $('json').onclick=()=>download(JSON.stringify(flatMotion),'application/json','motion.json');
 $('export').onclick=async()=>{
   saving=true;

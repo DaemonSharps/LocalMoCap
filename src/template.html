@@ -8,6 +8,7 @@
 </head>
 <body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="cameraIcon" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4z"/></symbol>
   <symbol id="film" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></symbol>
   <symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5m-9 5v10"/></symbol>
   <symbol id="reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6"/></symbol>
@@ -22,7 +23,7 @@
 <header>
   <svg class="logo" viewBox="0 0 36 36"><path d="M4 26 12 10l12 16 8-16M4 26h20"/><circle cx="12" cy="10" r="3.3"/><circle cx="24" cy="26" r="3.3"/><circle cx="4" cy="26" r="2"/><circle cx="32" cy="10" r="2"/></svg>
   <b>Local<span>MoCap</span></b>
-  <small>0.2</small>
+  <small>0.3</small>
   <output id="engine" title="Режим MediaPipe"></output>
   <div class="local"><i></i>Локальная обработка</div>
   <button id="info"><svg><use href="#help"/></svg>Справка</button>
@@ -31,7 +32,14 @@
 <section class="workspace">
   <div class="panes">
     <article>
-      <h2><svg><use href="#film"/></svg>Видео <button class="minor" id="replace" hidden>Заменить</button></h2>
+      <h2 class="source">
+        <div class="modes" aria-label="Источник видео">
+          <button id="fileMode" aria-pressed="true"><svg><use href="#film"/></svg>Файл</button>
+          <button id="cameraMode" aria-pressed="false"><svg><use href="#cameraIcon"/></svg>Камера</button>
+        </div>
+        <button class="minor" id="replace" hidden>Заменить</button>
+        <button class="minor" id="disconnect" hidden>Отключить</button>
+      </h2>
       <div id="drop">
         <input type="file" id="file" accept="video/*,.mov,.mkv" hidden>
         <div id="empty">
@@ -41,7 +49,18 @@
           <button id="open"><svg><use href="#plus"/></svg>Выбрать видео</button>
         </div>
         <video playsinline muted id="video" hidden></video>
+        <div id="camSetup" hidden>
+          <svg class="cameraArt"><use href="#cameraIcon"/></svg>
+          <strong id="camTitle">Захват с камеры</strong>
+          <p id="camNote">Разрешите доступ к камере для просмотра. Микрофон останется выключенным.</p>
+          <button class="primary" id="connectCamera">Включить камеру</button>
+        </div>
+        <video playsinline muted id="cameraFeed" hidden></video>
         <canvas id="marks" hidden></canvas>
+        <div id="camBadge" hidden><span id="camPhase"></span><output id="camClock"></output></div>
+        <output id="camFPS" hidden></output>
+        <output id="countdown" hidden></output>
+        <p id="motionOnly" hidden>Доступна только анимация</p>
         <div class="caption" id="fileInfo"></div>
       </div>
     </article>
@@ -65,7 +84,13 @@
     <button id="addActor"><svg><use href="#plus"/></svg>Персонаж</button>
     <button class="minor" id="removeActor" title="Вернуться к манекену" hidden>✕</button>
   </div>
-  <div class="transport">
+  <div class="transport" id="camTools" hidden>
+    <svg><use href="#cameraIcon"/></svg>
+    <select id="camSelect" aria-label="Выберите камеру"><option value="">Камера по умолчанию</option></select>
+    <label title="Отразить только изображение в окне камеры">Зеркало<input type="checkbox" class="switch" id="mirror"></label>
+    <label title="Начать запись через три секунды">Таймер 3 с<input type="checkbox" class="switch" id="delay"></label>
+  </div>
+  <div class="transport" id="playback">
     <button id="play" aria-label="Воспроизведение или пауза" disabled><svg><use href="#playIcon"/></svg></button>
     <output id="current">00:00.0</output>
     <input type="range" min="0" max="1" value="0" step=".001" id="time" aria-label="Позиция видео" disabled>
@@ -116,11 +141,14 @@
     </div>
   </div>
   <div class="bottom">
-    <p id="status" role="status">Выберите видео с одним человеком. Для лучшего результата снимайте в полный рост.</p>
+    <p id="status" role="status">Выберите видео или включите камеру. Для захвата всего тела встаньте в кадр в полный рост.</p>
     <progress id="progress" max="1" value="0" hidden></progress>
     <button class="primary" id="run" disabled><svg><use href="#scan"/></svg><span>Начать захват</span></button>
-    <div class="downloads"><button id="export" disabled title="Скачать 3D-анимацию"><svg><use href="#download"/></svg>GLB</button>
+    <button id="record" aria-keyshortcuts="R" hidden><i></i>Начать запись<kbd>R</kbd></button>
+    <button id="stopRecord" aria-keyshortcuts="R" hidden><i></i><span>Завершить запись</span><kbd>R</kbd></button>
+    <div class="downloads" id="downloads"><button id="export" disabled title="Скачать 3D-анимацию"><svg><use href="#download"/></svg>GLB</button>
       <button id="json" disabled title="Скачать 2D-анимацию и все коэффициенты лица"><svg><use href="#download"/></svg>2D JSON</button>
+      <button id="saveVideo" hidden title="Скачать оригинальное видео с камеры без звука"><svg><use href="#download"/></svg>WebM</button>
     </div>
   </div>
 </aside>
@@ -136,6 +164,9 @@
 <dialog id="guide">
   <form method="dialog"><button aria-label="Закрыть">✕</button></form>
   <h3>Как записать движение</h3>
+  <p>Для захвата в реальном времени выберите «Камера», настройте параметры и нажмите «Включить камеру». После разрешения доступа появятся названия доступных камер. Для записи нажмите «Начать запись» или R. Можно включить таймер на три секунды. Зеркало меняет только предпросмотр.</p>
+  <p>Повторное нажатие R завершает запись. Камера отключается, а результат можно прокрутить и сохранить в GLB, 2D JSON или WebM без звука. При скрытии вкладки или отключении камеры дубль завершается. Предел записи — пять минут или 9000 отсчётов. Перед следующим дублем скачайте нужные файлы.</p>
+  <p>Выбранная частота задаёт верхний предел анализа. В окне камеры показана фактическая частота. Если движения отстают, отключите камеру, выключите распознавание пальцев или мимики и подключитесь заново.</p>
   <p>Выберите готовое видео. Рекомендуем MP4 (H.264), 1080p и неподвижную камеру. Для начала возьмите 5–10 секунд. Держите в кадре ступни и кисти. Для точных жестов снимайте руки крупнее.</p>
   <p>Укажите частоту анализа до захвата. Чем она выше, тем дольше расчёт. Для пробы достаточно 12 FPS. Режим «Авто» предпочитает GPU и при ошибке повторяет расчёт на CPU. В режиме «GPU · WebGL» автоматический переход на CPU отключён. Устройство выбирает браузер. Наведите мышь на индикатор вверху, чтобы увидеть адаптер. Видео остаётся на компьютере.</p>
   <p>Нажмите «Начать захват». После расчёта нажмите пробел для просмотра. Кнопка «Скелет» включает кости поверх модели. Правая кнопка мыши сдвигает камеру.</p>

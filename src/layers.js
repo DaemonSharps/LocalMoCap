@@ -126,6 +126,15 @@ export function layers(view, refresh, setLoading, status) {
   };
   return {
     load,
+    // The original scene stays at rest. The live preview writes exclusively
+    // to the clone managed by preview(), leaving baked export data intact.
+    get live() {
+      if (!actor) return null;
+      return {
+        actor, base:actor.animations[Number($('base').value)],
+        mapping,faceMap,weight:Number($('weight').value)/100,mask:$('mask').value
+      };
+    },
     apply(solution,options) {
       baked=null;
       if(!actor) {

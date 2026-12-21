@@ -155,3 +155,52 @@ input[type=color]{background:transparent;border:0;padding:0;width:38px;cursor:po
 }
 @media(max-width:900px){.actorBar{padding:11px;gap:7px}.actorBar>svg{display:none}}
 @media(max-width:620px){.local,#info svg{display:none}#info{margin-left:0;padding:0 3px}#engine{font-size:10px;max-width:100px}#addActor{padding:0 9px}#addActor svg{display:none}}
+
+/* Live camera */
+.source {padding-inline:12px;gap:6px}
+.source .modes {gap:3px}
+.source .modes button{height:32px;gap:6px}
+.source .minor{margin-left:auto}
+.cameraArt{width:63px;height:63px;stroke-width:1.15;color:var(--accent);margin-bottom:20px}
+#camSetup{display:grid;justify-items:center;align-content:center;position:absolute;text-align:center;inset:18px;border:1.5px dashed #3c4655;border-radius:12px;padding:18px}
+#camSetup p{margin:8px 0 22px;max-width:31ch;font-size:13px}
+#camSetup p.error{color:#ffa799}
+#cameraFeed{width:100%;height:100%;position:absolute;inset:0;background:#090b0f;object-fit:contain}
+.mirrored :is(#cameraFeed,#marks){transform:scaleX(-1)}
+#camTools{gap:13px}
+#camTools svg{color:var(--accent)}
+#camTools select{flex:1;min-width:0;text-overflow:ellipsis}
+#camTools label{gap:10px;font-size:13px;margin:0 0 0 7px;white-space:nowrap}
+#camBadge,#camFPS{position:absolute;top:13px;font-size:12px;color:#dcf7ed;background:#0b141ddd;border:1px solid #ffffff20;border-radius:7px;line-height:20px;padding:4px 10px}
+#camBadge{left:13px;display:flex;align-items:center;font-weight:600;gap:7px}
+#camBadge:before,#record i,#stopRecord i{display:block;content:'';width:9px;height:9px;border-radius:50%;background:var(--accent)}
+#camClock{color:#fff;font-size:12px}
+#camClock:empty{display:none}
+#camFPS{right:13px}
+#camBadge.recording{background:#451a23e6}
+#camBadge.recording:before{background:#ff636e}
+#record i{background:#ff6975;box-shadow:0 0 0 4px #ff69751f}
+#record{background:#323e4c;gap:12px}
+#record:enabled{background:#60e9c3;border-color:transparent;color:#0a2320}
+#record:enabled:hover{background:#94ffdd}
+#record:enabled i{background:#d82542;box-shadow:0 0 0 4px #d825421a}
+kbd{font:12px Consolas,monospace;border:1px solid currentColor;opacity:.7;padding:2px 5px;border-radius:4px}
+#stopRecord{background:#ffd5d8;border:0;color:#52171b}
+#stopRecord:enabled:hover{background:#ffe5e8}
+#stopRecord i{border-radius:1px;background:#a22431}
+#countdown{position:absolute;font:bold 64px "Segoe UI",sans-serif;color:white;background:#091319a6;padding:8px 32px;border-radius:20px}
+#motionOnly{max-width:75%;text-align:center}
+#downloads:has(#saveVideo:not([hidden])) button{font-size:13px;gap:4px}
+#downloads:has(#saveVideo:not([hidden])) svg{width:15px}
+@media(max-width:1100px){
+  #camTools{gap:9px;padding-inline:12px}
+  #camTools>svg,#downloads:has(#saveVideo:not([hidden])) svg{display:none}
+  #camTools label{gap:5px;margin:0}
+  .source .modes button{padding-inline:7px}
+}
+@media(max-width:650px){
+  #camTools{height:auto;flex-wrap:wrap;padding:10px 12px;justify-content:space-between}
+  #camTools select{flex-basis:100%}
+  .source .modes button{font-size:12px}
+  #camSetup{inset:10px}
+}

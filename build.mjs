@@ -27,8 +27,12 @@ for (const [name,[target,hash]] of Object.entries(models)) {
 for (const ext of ['wasm','js']) {
   assets[ext] = await fs.readFile('node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.'+ext,'base64');
 }
-const bundle = await build({entryPoints:['src/app.js'],format:'iife',bundle:true,write:false,
-  target:'es2022',minify:true,legalComments:'inline'});
+// Classic worker: MediaPipe loads its embedded WASM loader via importScripts.
+// Inlining the source also keeps file:// use independent of local CORS rules.
+const js = {format:'iife',bundle:true,write:false,target:'es2022',minify:true,legalComments:'inline'};
+const worker = await build({...js,entryPoints:['src/detect-worker.js']});
+const bundle = await build({...js,entryPoints:['src/app.js'],
+  define:{__LIVE_WORKER__:JSON.stringify(worker.outputFiles[0].text)}});
 const read = f => fs.readFile(f,'utf8');
 const page = (await read('src/template.html'))
   .replace('/*DATA*/',()=>JSON.stringify(assets))

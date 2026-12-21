@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {solve, makeRig} from './rig.js';
-import {FACE_NAMES} from './face.js';
+import {liveFace,livePresenter,blendMonitor,blendMorphs,blendFace} from './live-face.js';
 import {addExpressionTracks} from './export.js';
 import {bakeCharacter} from './retarget.js';
 import {linkHistory} from './link-time.js';
@@ -46,36 +46,18 @@ const hold=name=>name.includes('Hand') ? .16 : .4;
 export function livePreview(view,character,flat) {
   const bones=makeRig();
   const body=new Map(), angles=new Map();
-  let last=-Infinity, face, faceTime, root, player;
+  const filter=liveFace(), presenter=livePresenter();
+  let last=-Infinity, root, player;
   const a=new T.Quaternion(), b=new T.Quaternion();
   function reset() {
     body.clear();
     angles.clear();
-    face=root=player=null;
+    filter.reset();
+    presenter.reset();
+    root=player=null;
     last=-Infinity;
     view?.live([]);
     if (flat && !flat.hidden) draw2D(flat);
-  }
-
-  function expressions(frame,alpha) {
-    if (frame.face) {
-      const current={};
-      for (const name of FACE_NAMES) {
-        const value=frame.face[name] ?? 0;
-        current[name]=face ? T.MathUtils.lerp(face[name],value,alpha) : value;
-      }
-      face=current;
-      faceTime=frame.time;
-    }
-    if (!face) return;
-    const fade=Math.max(0,1-(frame.time-faceTime)/.15);
-    if (!fade) {
-      face=null;
-      return;
-    }
-    const channels={};
-    for (const name of FACE_NAMES) channels[name]=[face[name]*fade];
-    return {times:[0],channels};
   }
 
   function updateBody(frame,settings,alpha) {
@@ -123,30 +105,43 @@ export function livePreview(view,character,flat) {
       root={time:frame.time,xy:target.map((n,i)=>T.MathUtils.lerp(root?.xy[i] ?? n,n,alpha))};
     }
     if (root) current.root=root.xy;
-    draw2D(flat,current);
+    return current;
   }
 
-  function update(frame,settings={}) {
+  function update(frame,settings={},monitor) {
     if (frame.time<last) reset();
     const dt=frame.time-last, smoothing=settings.smoothing ?? .35;
     last=frame.time;
+    const sample=filter.sample(frame,smoothing);
+    const interval=smoothing>0 && sample ? dt : 0;
+    if(monitor) {
+      presenter.show(monitor,sample,interval,blendMonitor,value=>{
+        monitor.update(value?.face,frame.faceXY,value?.roll,!!frame.face);
+      });
+      return;
+    }
     const alpha=gain(dt,smoothing,.11);
-    const expression=expressions(frame,gain(dt,smoothing,.045));
+    const expression=sample && {times:[0],channels:Object.fromEntries(
+      Object.entries(sample.face).map(([key,value])=>[key,[value]]))};
     if (flat && !flat.hidden) {
-      updateFlat(frame,settings,alpha,expression);
+      const current=updateFlat(frame,settings,alpha,expression);
+      presenter.show(flat,current,interval,(a,b,t)=>({...b,face:blendFace(a.face,b.face,t,true)}),
+        value=>draw2D(flat,value));
       return;
     }
     if (!view) return;
     const clip=updateBody(frame,settings,alpha);
     const layer=character?.live;
-    if (!layer) {
-      view.live(addExpressionTracks(clip,expression).tracks);
-      return;
+    let tracks;
+    if (layer) {
+      if (player?.actor!==layer.actor || player?.base!==layer.base)
+        player=sampleActor(layer.actor,layer.base);
+      tracks=player.sample({bones,clip,face:expression},frame.time,{...layer,travel:settings.travel});
+    } else {
+      tracks=addExpressionTracks(clip,expression).tracks;
     }
-    if (player?.actor!==layer.actor || player?.base!==layer.base)
-      player=sampleActor(layer.actor,layer.base);
-    const sample={bones,clip,face:expression};
-    view.live(player.sample(sample,frame.time,{...layer,travel:settings.travel}));
+    const hasMorphs=tracks.some(track=>track.name.endsWith('.morphTargetInfluences'));
+    presenter.show(view,tracks,hasMorphs ? interval : 0,blendMorphs,value=>view.live(value));
   }
-  return {update,reset};
+  return {update,reset,stopTransition:presenter.reset};
 }

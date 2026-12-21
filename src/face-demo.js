@@ -426,18 +426,17 @@ export function faceDemo(container) {
         refresh();
       }
     },
-    update(face,xy) {
+    update(face,xy,filteredRoll,detected=!!face) {
       if(disposed) return;
       if(gain) return refresh();
       const active=!!face && FACE_NAMES.some(key=>Number.isFinite(face[key]));
       const text=active && xy ? xy.length/2+' точек' : '';
-      roll=active ? Math.max(-.55,Math.min(.55,eyeLine(xy)?.roll??0)) : 0;
+      roll=active ? filteredRoll ?? Math.max(-.55,Math.min(.55,eyeLine(xy)?.roll??0)) : 0;
       if(count.textContent!==text) count.textContent=text;
-      if(found!==active) {
-        found=active;
-        status.textContent=found?'Лицо в кадре':'Лицо не найдено';
-        panel.classList.toggle('is-off',!found);
-      }
+      found=active && detected;
+      const state=found?'Лицо в кадре':active?'Удержание позы':'Лицо не найдено';
+      if(status.textContent!==state) status.textContent=state;
+      panel.classList.toggle('is-off',!active);
       pose=facePose(face);
       refresh();
     },

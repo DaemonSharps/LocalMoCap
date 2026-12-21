@@ -13,6 +13,22 @@ export const FACE_NAMES = [
   'noseSneerLeft','noseSneerRight'
 ];
 
+// Time-based low pass. Suppress small landmark fluctuations even at webcam
+// rates, but shorten the response to large, fast changes (speech and blinks).
+// Input and output use the same units: 0..1 for morphs, radians for head roll.
+export function smoothFaceValue(key,previous,value,dt,strength) {
+  if(!(strength>0) || dt>=.25 || previous==null) return value;
+  const blink=key.startsWith('eyeBlink');
+  const speech=key.startsWith('jaw') || key.startsWith('mouth');
+  const span=blink ? .24 : speech ? .26 : key==='roll' ? .14 : .36;
+  const slow=blink ? .17 : speech ? .21 : .27;
+  const fast=blink ? .015 : speech ? .035 : .075;
+  const delta=Math.abs(value-previous);
+  const motion=Math.min(1,Math.max(0,(delta-.04)/span));
+  const tau=strength*(slow+(fast-slow)*motion);
+  return value+(previous-value)*Math.exp(-dt/tau);
+}
+
 export function faceTracks(frames, smoothing=.35) {
   const valid = [];
   frames.forEach((f,i)=>{ if (f.face) valid.push(i) });
@@ -33,11 +49,11 @@ export function faceTracks(frames, smoothing=.35) {
       if (before+after<.25) return (left*after+right*before)/(before+after);
       return (before<after ? left : right)*Math.max(0,1-Math.min(before,after)/.12);
     });
-    // Short symmetric filter to preserve quick blinks and speech.
+    // Both passes use the live response curve, without a persistent delay.
     if(smoothing>0) for(const d of [1,-1]) {
       for(let i=d>0?1:values.length-2; i>=0&&i<values.length; i+=d) {
         const dt=Math.abs(times[i]-times[i-d]);
-        values[i]+=(values[i-d]-values[i])*Math.exp(-dt/(.045*smoothing));
+        values[i]=smoothFaceValue(key,values[i-d],values[i],dt,smoothing);
       }
     }
     channels[key]=values;

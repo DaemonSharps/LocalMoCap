@@ -48,6 +48,8 @@ test('live dummy filters causally, tolerates occlusion and restores rest on rese
   close(jaw(model),.8);
   live.update({time:.08},settings);
   close(arm.rotation.z,bend);
+  close(jaw(model),.8);
+  live.update({time:.16},settings);
   assert(jaw(model)>0 && jaw(model)<.8);
   live.update({time:.6,face:{jawOpen:1}},settings);
   close(arm.rotation.z,0);

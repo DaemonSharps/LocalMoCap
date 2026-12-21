@@ -1,6 +1,7 @@
 import {faceDemo} from './face-demo.js';
 import {webcam, sampleIndex} from './camera.js';
 import {livePreview} from './live-preview.js';
+import {playbackFace} from './live-face.js';
 import {analyze} from './detect.js';
 import {preview} from './preview.js';
 import {solve,solveAccelerated,makeRig} from './rig.js';
@@ -33,7 +34,7 @@ function solveFaceTracks(data,smoothing) {
   const gain=strength.value/100;
   return faceTracks(data.map(frame=>({time:frame.time,face:expressions(frame,neutral,gain)})),smoothing);
 }
-function expression(frame,face=solveFace(frame)) {
+function expression(frame,face=solveFace(frame),roll) {
   currentFace=face;
   currentPoints=frame?.faceXY;
   if(source!=='preview' || !face) recent.length=0;
@@ -42,7 +43,8 @@ function expression(frame,face=solveFace(frame)) {
     while(recent[0].time<frame.time-.4) recent.shift();
   }
   neutralButton.disabled=strength.disabled || (!neutral && !face);
-  if(!facePanel.hidden) demo.update(face,currentPoints);
+  // Live presentation is driven separately from the raw calibration samples.
+  if(!facePanel.hidden && (source==='file' || !frame)) demo.update(face,currentPoints,roll);
   return face;
 }
 function setNeutral(value) {
@@ -222,12 +224,13 @@ webcam({
     if(marks.width!==w || marks.height!==h) {marks.width=w;marks.height=h}
     draw(sample);
     const face=expression(sample);
-    if(facePanel.hidden) live.update({...sample,face},settings());
+    live.update({...sample,face},settings(),facePanel.hidden ? null : demo);
   },
   status,fmt
 });
 
 function displayMode(id) {
+  live.stopTransition();
   const planar=id==='mode2', face=id==='modeFace';
   $('stage').style.visibility=planar || face?'hidden':'';
   flat.hidden=!planar;
@@ -376,9 +379,17 @@ function sync(sample){
   const index=sampleIndex(frames,t);
   draw(motionOnly()?null:sample || frames?.[index]);
   const frame=sample || frames?.[index];
-  expression(frame,frame?.face && !sample ? flatMotion?.frames[index]?.face : undefined);
+  let planar=flatMotion?.frames[index];
+  let roll;
+  if(!sample && planar && frame?.face && (!facePanel.hidden || !flat.hidden) &&
+      (!video.paused || motionStart!==null)) {
+    const pose=playbackFace(frames,flatMotion.frames,index,t);
+    planar={...planar,face:pose.face};
+    roll=pose.roll;
+  }
+  expression(frame,frame?.face && !sample ? planar?.face : undefined,roll);
   if(facePanel.hidden && flat.hidden) view?.seek(t);
-  if(!flat.hidden) draw2D(flat,flatMotion?.frames[index]);
+  if(!flat.hidden) draw2D(flat,planar);
 }
 function playIcon(playing) {
   $('play').querySelector('use').setAttribute('href',playing?'#pauseIcon':'#playIcon');

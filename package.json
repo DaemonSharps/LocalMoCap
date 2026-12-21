@@ -1,11 +1,11 @@
 {
   "name": "local-mocap",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs && node tools/example.mjs",
-    "test": "node --test tests/rig.mjs tests/export.mjs tests/face.mjs tests/markers.mjs tests/screen.mjs tests/visor.mjs tests/retarget.mjs tests/detector.mjs tests/live-preview.mjs tests/take.mjs tests/camera.mjs"
+    "build": "node build.mjs && node tools/example.mjs && node tools/creatures.mjs && node tools/example-profiles.mjs",
+    "test": "node --test tests/*.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.22-rc.20250304",

@@ -1,0 +1,78 @@
+<dialog id="mapping" aria-labelledby="mapTitle">
+  <header class="mapTop">
+    <svg><use href="#cube"/></svg>
+    <div><h3 id="mapTitle">Привязка персонажа</h3><span id="mapActor"></span></div>
+    <button id="autoMap" title="Построить привязки заново по именам и расположению костей">Автопривязка</button>
+    <button id="importMap" title="Открыть профиль JSON">Загрузить JSON</button>
+    <input id="mapFile" type="file" accept=".json,application/json" hidden>
+    <button id="saveMap" title="Скачать привязки текущего скелета"><svg><use href="#download"/></svg>Профиль</button>
+    <button id="closeMap" class="minor" aria-label="Закрыть без применения">✕</button>
+  </header>
+  <div class="mapBar">
+    <div class="modes">
+      <button id="mapBody" aria-pressed="true">Скелет</button>
+      <button id="mapFace" aria-pressed="false">Мимика</button>
+    </div>
+    <button id="undoMap" class="minor" disabled>Отменить шаг</button>
+    <label id="alphaLabel">Модель<input type="range" min="0" max="100" value="34" id="mapOpacity" aria-label="Прозрачность модели"></label>
+    <button id="resetMap" class="minor" title="Сбросить обе камеры"><svg><use href="#reset"/></svg></button>
+    <button id="testMap" aria-pressed="false"><svg><use href="#playIcon"/></svg><span>Проба движения</span></button>
+  </div>
+  <div id="mapContent">
+    <div id="mapViews">
+      <div class="mapPanel">
+        <h4><em>1</em> Захват<span id="srcName"></span></h4>
+        <div id="srcView" class="boneView"></div>
+      </div>
+      <div class="mapPanel">
+        <h4><em>2</em> Персонаж<span id="dstName"></span></h4>
+        <div id="dstView" class="boneView"></div>
+      </div>
+    </div>
+    <div id="mapSettings">
+      <div class="mapLine">
+        <label for="mapSource">Кость захвата</label>
+        <button id="skipSource" class="minor">Пропустить</button>
+      </div>
+      <select id="mapSource"></select>
+      <div class="mapLine">
+        <label for="mapTarget">Кость персонажа</label>
+        <button id="addLink" class="minor">+ Ещё цель</button>
+      </div>
+      <div id="linkTabs"></div>
+      <div class="mapLine">
+        <select id="mapTarget"></select>
+        <button id="delLink" title="Убрать связь" aria-label="Убрать связь">✕</button>
+      </div>
+      <p id="linkHelp"></p>
+      <div id="linkDetails" hidden>
+        <label>Движение<select id="linkMode">
+          <option value="direct">Поворот</option><option value="chain">По цепи</option><option value="ik">Цель IK</option>
+        </select></label>
+        <label id="endLabel" hidden>Конец<select id="linkEnd"></select></label>
+        <div class="mapLine parameters">
+          <label>Вес, %<input id="linkWeight" type="number" min="0" max="100" step="any"></label>
+          <label>Задержка, мс<input id="linkDelay" type="number" min="0" max="2000" step="any"></label>
+        </div>
+        <div class="mapLine">
+          <label title="Отразить движение по оси X">Зеркало<input type="checkbox" class="switch" id="linkMirror"></label>
+          <label id="liftLabel" title="Сгиб на 90° поднимает таз на указанный процент высоты скелета. Отрицательные значения опускают модель.">Подъём, %<input id="linkLift" type="number" min="-50" max="50" step="any"></label>
+        </div>
+        <div id="linkAngles"><span>Ось</span><span>Инв.</span><span>Сдвиг °</span><span>Мин °</span><span>Макс °</span></div>
+        <button id="resetLink" class="minor">Сбросить параметры</button>
+      </div>
+    </div>
+  </div>
+  <div id="faceSettings" hidden>
+    <p>Выберите морфы персонажа для каналов захвата. Пустое поле оставляет выражение из базового клипа.</p>
+    <div id="pairs"></div>
+  </div>
+  <footer>
+    <div class="mapLegend">
+      <span>Привязано</span><span>Предложено</span><span>Свободно</span><span>Пропущено</span>
+    </div>
+    <p id="mapError" role="status"></p>
+    <button id="replaceLink" hidden>Переназначить</button>
+    <button id="applyMap" class="primary">Применить</button>
+  </footer>
+</dialog>

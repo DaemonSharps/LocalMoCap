@@ -1,3 +1,4 @@
+import {faceDemo} from './face-demo.js';
 import {webcam, sampleIndex} from './camera.js';
 import {livePreview} from './live-preview.js';
 import {analyze} from './detect.js';
@@ -18,7 +19,13 @@ let flatMotion, inference, fallback='', computing=false;
 let source='file', beforeCamera, recording, cameraResult;
 let motionTime=0,motionStart=null,motionRAF;
 const motionOnly=()=>recording && !recording.blob;
-const flat=$('flat');
+const flat=$('flat'), facePanel=$('faceDemo');
+const demo=faceDemo(facePanel);
+let currentFace=null;
+function expression(face) {
+  currentFace=face;
+  if(!facePanel.hidden) demo.update(face);
+}
 const settings=()=>({smoothing:$('smooth').value/100, travel:$('travel').checked,ground:$('ground').checked});
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')+'.'+Math.floor(t*10)%10;
 const fps=()=>Number(rates.find(el=>el.ariaPressed==='true').textContent);
@@ -39,7 +46,7 @@ const character=layers(view,refresh,value=>{
   pausePlayback();
   loading=value;
   controls();
-},status);
+},status,pausePlayback);
 
 const live=livePreview(view,character,flat);
 function acquisition() {
@@ -146,9 +153,10 @@ webcam({
     inference=null;
     fallback='';
     view?.setClip(null);
+    expression(null);
     if(!flat.hidden) draw2D(flat);
   },
-  onReset(){live.reset()},
+  onReset(){live.reset();expression(null)},
   onState:showSource,
   onResult:finishCamera,
   options:acquisition,
@@ -156,22 +164,25 @@ webcam({
   onFrame(sample,w,h){
     if(marks.width!==w || marks.height!==h) {marks.width=w;marks.height=h}
     draw(sample);
-    live.update(sample,settings());
+    expression(sample.face ?? null);
+    if(facePanel.hidden) live.update(sample,settings());
   },
   status,fmt
 });
 
-function mode2D(enabled) {
-  $('stage').style.visibility=enabled?'hidden':'';
-  flat.hidden=!enabled;
-  $('mode2').ariaPressed=String(enabled);
-  $('mode3').ariaPressed=String(!enabled);
-  $('home').hidden=$('display').hidden=enabled;
-  $('hint').textContent=enabled?'Проекция движения · 2D JSON':view?'Вращайте мышью · Колесо для масштаба':'Для просмотра включите WebGL 2';
+function displayMode(id) {
+  const planar=id==='mode2', face=id==='modeFace';
+  $('stage').style.visibility=planar || face?'hidden':'';
+  flat.hidden=!planar;
+  facePanel.hidden=!face;
+  for(const name of ['mode2','mode3','modeFace']) $(name).ariaPressed=String(name===id);
+  $('home').hidden=$('display').hidden=planar || face;
+  $('hint').hidden=face;
+  $('hint').textContent=planar?'Проекция движения · 2D JSON':view?'Вращайте мышью · Колесо для масштаба':'Для просмотра включите WebGL 2';
+  if(face) demo.update(currentFace);
   sync();
 }
-$('mode2').onclick=()=>mode2D(true);
-$('mode3').onclick=()=>mode2D(false);
+for(const id of ['mode2','mode3','modeFace']) $(id).onclick=()=>displayMode(id);
 new ResizeObserver(()=>{
   if(!flat.hidden) {
     flat.width=flat.clientWidth*2;
@@ -192,6 +203,7 @@ window.ondragleave=()=>$('drop').classList.remove('hover');
 window.ondrop=e=>{
   e.preventDefault();
   $('drop').classList.remove('hover');
+  if(document.querySelector('dialog[open]')) return;
   const files=[...e.dataTransfer.files];
   if(files.some(f=>/\.(glb|gltf)$/i.test(f.name))) character.load(files);
   else if(source==='file') load(files[0]);
@@ -303,7 +315,9 @@ function sync(sample){
   $('current').textContent=fmt(t);
   const index=sampleIndex(frames,t);
   draw(motionOnly()?null:sample || frames?.[index]);
-  view?.seek(t);
+  const frame=sample || frames?.[index];
+  expression(frame?.face ? sample?.face || flatMotion?.frames[index]?.face || frame.face : null);
+  if(facePanel.hidden && flat.hidden) view?.seek(t);
   if(!flat.hidden) draw2D(flat,flatMotion?.frames[index]);
 }
 function playIcon(playing) {
@@ -382,7 +396,7 @@ async function calculate(data,device) {
 }
 async function rebuild() {
   if(source!=='file') {
-    beforeCamera.settingsChanged=true;
+    if(beforeCamera) beforeCamera.settingsChanged=true;
     return;
   }
   if(!frames || computing || controller) return;

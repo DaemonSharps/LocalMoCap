@@ -3,11 +3,13 @@ import {solve, makeRig} from './rig.js';
 import {FACE_NAMES} from './face.js';
 import {addExpressionTracks} from './export.js';
 import {bakeCharacter} from './retarget.js';
+import {linkHistory} from './link-time.js';
 import {to2D, draw2D} from './screen.js';
 
 // Cache one interpolant per base channel. The ordinary retargeter now sees
 // only one sample, even for a loaded animation with thousands of frames.
 function sampleActor(actor,base) {
+  const history=linkHistory();
   const sources=(base?.tracks || []).map(track=>{
     const cubic=track.createInterpolant.isInterpolantFactoryMethodGLTFCubicSpline;
     const stride=track.getValueSize()/(cubic ? 3 : 1);
@@ -20,13 +22,14 @@ function sampleActor(actor,base) {
   return {
     actor, base,
     sample(solution,time,options) {
+      const liveSource=history(time,solution.clip.tracks,options.links);
       for (const {key,interp} of sources)
         key.values.set(interp.evaluate(time).subarray(0,key.values.length));
       // If the user leaves the frame or the active mask has no matches,
       // keep playing this instant of the base animation.
-      if (!solution.clip.tracks.length && !solution.face) return tracks;
+      if (!solution.clip.tracks.length && !solution.face && !liveSource) return tracks;
       try {
-        return bakeCharacter(single,solution,{...options,baseIndex:base ? 0 : -1}).tracks;
+        return bakeCharacter(single,solution,{...options,liveSource,baseIndex:base ? 0 : -1}).tracks;
       } catch(e) {
         if (e.message.includes('нет совпадающих каналов')) return tracks;
         throw e;
@@ -38,8 +41,8 @@ function sampleActor(actor,base) {
 const gain=(dt,strength,tau)=> strength>0 ? 1-Math.exp(-dt/(tau*strength)) : 1;
 const hold=name=>name.includes('Hand') ? .16 : .4;
 
-// No video images, landmark arrays or recording history are retained. The
-// preview uses a causal filter; the saved clip can use future frames too.
+// Only delayed links buffer a short history of solved transforms. No
+// images or raw landmark arrays are needed for live preview.
 export function livePreview(view,character,flat) {
   const bones=makeRig();
   const body=new Map(), angles=new Map();

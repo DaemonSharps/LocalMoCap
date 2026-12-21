@@ -2,6 +2,8 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makeRig } from './rig.js';
 import { FACE_NAMES } from './face.js';
+import { linkInputs } from './link-time.js';
+import { makeIK } from './ik.js';
 
 const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 const v = () => new T.Vector3(), q = () => new T.Quaternion();
@@ -132,40 +134,203 @@ function bodyFrame(target) {
   return q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y.crossVectors(z,x),z));
 }
 
-// Match T- and A-pose limbs using the direction to the next joint, while
-// keeping the twist encoded by the target's rest axes. No pose is applied
-// to the actual scene. Only tracks on the active layer get replaced.
-function retarget(solution, target, mask) {
-  const frame = bodyFrame(target);
-  const src = indexBy(solution.bones);
-  const tracks = indexBy(solution.clip.tracks);
-  const active = new Map(), offsets = new Map();
-  for (const [name,bone] of Object.entries(target)) {
-    const source = src.get(name), track = tracks.get(name+'.quaternion');
-    if (!source || !track || !included(mask,name)) continue;
-    const child = source.children[0];
-    const correction = q();
-    if (source.children.length===1 && target[child.name] && /(Arm|Leg|Hand|Foot)/.test(name)) {
-      const from = wp(target[child.name]).sub(wp(bone));
-      const to = wp(child).sub(wp(source)).applyQuaternion(frame);
-      if (from.lengthSq()>1e-10 && to.lengthSq()>1e-10)
-        correction.setFromUnitVectors(from.normalize(),to.normalize());
+function chainFor(first,last) {
+  const path=[];
+  for(let b=last;b;b=b.parent) {
+    if (b.isBone) path.push(b);
+    if (b===first) return path.reverse();
+  }
+  return [];
+}
+
+// Mirror a rotation across the YZ plane by reflecting its axial vector.
+// Leave neutral links in quaternion space to avoid Euler discontinuities.
+function adjuster(link) {
+  const {invert=[],offset=[],min=[],max=[]}=link;
+  const edited=[0,1,2].some(i=>invert[i] || offset[i] || min[i]>-180 || max[i]<180);
+  const euler=new T.Euler();
+  const axis=(r,i)=>T.MathUtils.clamp((invert[i]?-r:r)+T.MathUtils.degToRad(offset[i]??0),
+    T.MathUtils.degToRad(min[i]??-180),T.MathUtils.degToRad(max[i]??180));
+  return rotation=>{
+    if (link.mirror && link.mode!=='ik')
+      rotation.set(rotation.x,-rotation.y,-rotation.z,rotation.w);
+    if (edited) {
+      euler.setFromQuaternion(rotation,'XYZ');
+      euler.set(axis(euler.x,0),axis(euler.y,1),axis(euler.z,2));
+      rotation.setFromEuler(euler);
     }
-    active.set(bone,{track,source});
-    offsets.set(bone,correction);
+    return rotation;
+  };
+}
+
+function rootMotion(bone,read,times,source,target,frame,output,travel,weight,mirror) {
+  const name=bone.name+'.position', base=output.get(name)?.createInterpolant();
+  const values=new Float32Array(3*times.length);
+  const ref=['LeftFoot','RightFoot','Head'].find(key=>target[key]);
+  const scale=ref && target.Hips ? wp(target.Hips).distanceTo(wp(target[ref])) /
+    wp(source).distanceTo(wp(source.getObjectByName(ref))) : 1;
+  const inv=new T.Matrix3().setFromMatrix4(bone.parent.matrixWorld).invert();
+  const a=v(),b=v();
+  times.forEach((time,i)=>{
+    base ? a.fromArray(base.evaluate(time)) : a.copy(bone.position);
+    b.fromArray(read(time)).sub(source.position);
+    if (!travel) b.set(0,b.y,0);
+    if (mirror) b.x*=-1;
+    b.multiplyScalar(scale).applyQuaternion(frame).applyMatrix3(inv).add(bone.position);
+    a.lerp(b,weight).toArray(values,3*i);
+  });
+  output.set(name,new T.VectorKeyframeTrack(name,times,values));
+}
+
+// Sum the delayed bends on top of the existing root animation. Position
+// tracks use the parent's local units, including the scale of imported rigs.
+function addLift(hips,bones,lifts,output) {
+  let low=Infinity, high=-Infinity;
+  for (const bone of bones.values()) {
+    const y=wp(bone).y;
+    low=Math.min(low,y);
+    high=Math.max(high,y);
   }
-  const rotations = new Map();
-  for (const [bone,{track,source}] of active) {
-    let a = bone.parent;
-    while (a && !offsets.has(a)) a = a.parent;
-    const parent = wq(bone.parent).premultiply(offsets.get(a) || q());
-    const pre = parent.invert().multiply(frame);
-    if (source.parent) pre.multiply(wq(source.parent));
-    const post = wq(source).invert().multiply(frame.clone().invert())
-      .multiply(offsets.get(bone)).multiply(wq(bone));
-    rotations.set(bone,{track,pre,post});
+  if (!(high>low)) return;
+  const up=v().set(0,high-low,0)
+    .applyMatrix3(new T.Matrix3().setFromMatrix4(hips.parent.matrixWorld).invert());
+  const name=hips.name+'.position', base=output.get(name);
+  const initial=base?.createInterpolant();
+  const grid=new Set(base?.times);
+  const rotation=q();
+  const amount=(lift,t)=>Math.min(1,rotation.fromArray(lift.read(t)).normalize()
+    .angleTo(lift.rest)/(Math.PI/2));
+  for (const lift of lifts) {
+    // On sparse clips a bend can reach 90 degrees between keys, or cross
+    // through zero. Add keys where linear interpolation misses the bend.
+    function refine(a,b,left,right) {
+      if (b-a<=1/60) return;
+      const mid=Math.fround((a+b)/2);
+      if (mid<=a || mid>=b) return;
+      const value=amount(lift,mid);
+      if (Math.abs(value-(left+right)/2)<.001) return;
+      grid.add(mid);
+      refine(a,mid,left,value);
+      refine(mid,b,value,right);
+    }
+    const {times}=lift;
+    times.forEach((time,i)=>{
+      grid.add(time);
+      if (i && time-times[i-1]>1/60)
+        refine(times[i-1],time,amount(lift,times[i-1]),amount(lift,time));
+    });
   }
-  return {rotations,frame};
+  const times=Float32Array.from([...grid].sort((a,b)=>a-b));
+  const values=new Float32Array(3*times.length), position=v();
+  times.forEach((time,i)=>{
+    initial ? position.fromArray(initial.evaluate(time)) : position.copy(hips.position);
+    let distance=0;
+    for (const lift of lifts) distance+=lift.scale*amount(lift,time);
+    position.addScaledVector(up,distance).toArray(values,i*3);
+  });
+  output.set(name,new T.VectorKeyframeTrack(name,times,values));
+}
+
+// Keep the original rest axes (including twist). Correct T/A-pose offsets
+// only when the corresponding child actually descends from this target.
+function bindOffset(bone,source,target,frame,mirror) {
+  const child=source.children[0], correction=q();
+  if (source.children.length!==1 || !/(Arm|Leg|Hand|Foot)/.test(source.name)) return correction;
+  const next=target[child.name];
+  if (!next || !chainFor(bone,next).length) return correction;
+  const from=wp(next).sub(wp(bone));
+  const to=wp(child).sub(wp(source));
+  if (mirror && from.dot(to.clone().applyQuaternion(frame))<0) to.x*=-1;
+  to.applyQuaternion(frame);
+  if (from.lengthSq()>1e-10 && to.lengthSq()>1e-10)
+    correction.setFromUnitVectors(from.normalize(),to.normalize());
+  return correction;
+}
+
+function applyLinks(scene,solution,options,output,times,hasBase,weight,mapping) {
+  const {mask='all',travel=false}=options;
+  const links=options.links ?? Object.entries(mapping).map(([source,target])=>({source,target}));
+  const bones=new Map();
+  scene.traverse(b=>{ if(b.isBone) bones.set(b.name,b) });
+  const primary={};
+  for (const [source,target] of Object.entries(mapping))
+    if (bones.has(target)) primary[source]=bones.get(target);
+  for (const link of links)
+    if ((!link.mode || link.mode==='direct') && bones.has(link.target))
+      primary[link.source] ??= bones.get(link.target);
+  const frame=bodyFrame(primary);
+  const sources=indexBy(solution.bones);
+  const getInput=linkInputs(solution.clip,times,options.liveSource);
+  const active=[], lifts=[], corrections=new Map();
+  let matched=false;
+  for (const link of links) {
+    const source=sources.get(link.source), target=bones.get(link.target);
+    if (!source || !target || !included(mask,link.source)) continue;
+    const input=getInput(link);
+    const strength=weight*T.MathUtils.clamp(link.weight ?? 1,0,1);
+    const ik=link.mode==='ik', chain=link.mode==='chain';
+    const path=ik || chain ? chainFor(target,bones.get(link.end)) : [target];
+    if (!path.length || (ik && path.length<2)) throw new Error('Конец цепи должен быть потомком начальной кости.');
+    if (link.source==='Hips' && !ik && (travel || !hasBase)) {
+      const read=input.read('Hips.position');
+      if (read) {
+        rootMotion(target,read,input.times,source,primary,frame,output,travel,strength,link.mirror);
+        matched=true;
+      }
+    }
+    const read=ik ? makeIK(source,path,input,frame,link.mirror) : input.read(link.source+'.quaternion');
+    if (!read) continue;
+    if (!ik && strength && Number.isFinite(link.lift) && link.lift) {
+      lifts.push({read,rest:source.quaternion,times:input.times,
+        scale:T.MathUtils.clamp(link.lift,-50,50)*strength/100});
+    }
+    // The IK tip is positional. Its own rotation remains independently bindable.
+    const driven=ik ? path.slice(0,-1) : path;
+    for (const bone of driven) corrections.set(bone,ik || chain ? q() :
+      bindOffset(bone,source,primary,frame,link.mirror));
+    active.push({ik,driven,read,adjust:adjuster(link),strength,times:input.times});
+  }
+  for(const {ik,driven,read,adjust,strength,times:grid} of active) {
+    const channels=driven.map(bone=>{
+      let ancestor=bone.parent;
+      while (ancestor && !corrections.has(ancestor)) ancestor=ancestor.parent;
+      const pre=wq(bone.parent).premultiply(corrections.get(ancestor) || q()).invert();
+      const post=corrections.get(bone).clone().multiply(wq(bone));
+      if (!ik) {
+        pre.multiply(frame);
+        post.premultiply(frame.clone().invert());
+      }
+      const name=bone.name+'.quaternion';
+      const base=output.get(name)?.createInterpolant();
+      const values=new Float32Array(grid.length*4);
+      output.set(name,new T.QuaternionKeyframeTrack(name,grid,values));
+      return {bone,pre,post,base,values,prev:q()};
+    });
+    const rotation=q(), blended=q(), delta=q(), identity=q();
+    grid.forEach((time,i)=>{
+      const sample=read(time);
+      if (!ik) {
+        adjust(rotation.fromArray(sample));
+        // Equal fractional powers multiply back to the requested rotation.
+        if (driven.length>1) rotation.slerpQuaternions(identity,delta.copy(rotation),1/driven.length);
+      }
+      channels.forEach(({bone,pre,post,base,values,prev},j)=>{
+        if (ik) adjust(rotation.copy(sample[j]));
+        delta.copy(rotation).premultiply(pre).multiply(post).normalize();
+        base ? blended.fromArray(base.evaluate(time)) : blended.copy(bone.quaternion);
+        blended.slerp(delta,strength).normalize();
+        if (i && prev.dot(blended)<0)
+          blended.set(-blended.x,-blended.y,-blended.z,-blended.w);
+        blended.toArray(values,4*i);
+        prev.copy(blended);
+      });
+    });
+    matched=true;
+  }
+  if (lifts.length && primary.Hips && links.some(link=>link.source==='Hips' &&
+    link.target===primary.Hips.name && (!link.mode || link.mode==='direct')))
+    addLift(primary.Hips,bones,lifts,output);
+  return matched;
 }
 
 function sampleTrack(track,times) {
@@ -179,15 +344,10 @@ function sampleTrack(track,times) {
 
 export function bakeCharacter(character,solution,options={}) {
   const {scene,animations}=character;
-  const {baseIndex=-1,mask='all',travel=false}=options;
+  const {baseIndex=-1,mask='all'}=options;
   const weight=T.MathUtils.clamp(options.weight ?? 1,0,1);
   const mapping={...character.mapping,...options.mapping};
   const faceMap={...character.faceMap,...options.faceMap};
-  const target={};
-  for (const [key,name] of Object.entries(mapping)) {
-    const bone=name && scene.getObjectByName(name);
-    if (bone?.isBone) target[key]=bone;
-  }
   const base=animations[baseIndex];
   const duration=Math.fround(solution.clip.duration);
   const grid=new Set([0,duration]);
@@ -196,44 +356,7 @@ export function bakeCharacter(character,solution,options={}) {
   }
   const times=Float32Array.from([...grid].sort((a,b)=>a-b));
   const output=indexBy((base?.tracks||[]).map(t=>sampleTrack(t,times)));
-  let matched=false;
-  const {rotations,frame}=retarget(solution,target,mask);
-  for (const [bone,{track,pre,post}] of rotations) {
-    const name=bone.name+'.quaternion';
-    const initial=output.get(name)?.values;
-    const values=sampleTrack(track,times).values;
-    const a=q(), b=q(), prev=q();
-    for(let i=0; i<values.length; i+=4) {
-      initial ? a.fromArray(initial,i) : a.copy(bone.quaternion);
-      b.fromArray(values,i).premultiply(pre).multiply(post).normalize();
-      a.slerp(b,weight).normalize();
-      if (i && prev.dot(a)<0) a.set(-a.x,-a.y,-a.z,-a.w);
-      a.toArray(values,i);
-      prev.copy(a);
-    }
-    output.set(name,new T.QuaternionKeyframeTrack(name,times,values));
-    matched=true;
-  }
-  const hips=target.Hips, source=indexBy(solution.bones);
-  const rootTrack=solution.clip.tracks.find(t=>t.name==='Hips.position');
-  if (hips && rootTrack && mask==='all' && (travel || !base)) {
-    const name=hips.name+'.position', initial=output.get(name)?.values;
-    const values=sampleTrack(rootTrack,times).values;
-    const ref=['LeftFoot','RightFoot','Head'].find(key=>target[key]);
-    const scale=ref ? wp(hips).distanceTo(wp(target[ref])) /
-      wp(source.get('Hips')).distanceTo(wp(source.get(ref))) : 1;
-    const inv=new T.Matrix3().setFromMatrix4(hips.parent.matrixWorld).invert();
-    const a=v(),b=v();
-    for(let i=0;i<values.length;i+=3) {
-      initial ? a.fromArray(initial,i) : a.copy(hips.position);
-      b.fromArray(values,i).sub(source.get('Hips').position);
-      if (!travel) b.set(0,b.y,0);
-      b.multiplyScalar(scale).applyQuaternion(frame).applyMatrix3(inv).add(hips.position);
-      a.lerp(b,weight).toArray(values,i);
-    }
-    output.set(name,new T.VectorKeyframeTrack(name,times,values));
-    matched=true;
-  }
+  let matched=applyLinks(scene,solution,options,output,times,!!base,weight,mapping);
   if (mask!=='hands' && solution.face?.times?.length) {
     const channels=new Map();
     for (const [key,array] of Object.entries(solution.face.channels)) {

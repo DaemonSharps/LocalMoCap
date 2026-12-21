@@ -76,6 +76,67 @@ def check_stopped(page, stream):
     stream.dispose()
 
 
+def check_face(page, previous=None):
+    """Wait for a detected face, not the idle drawing or an old camera sample."""
+    page.wait_for_selector('#modeFace[aria-pressed="true"]')
+    page.wait_for_selector('#faceDemo canvas')
+    return page.wait_for_function("""previous => {
+        const panel = document.querySelector('#faceDemo .lm-face');
+        if (!panel || panel.classList.contains('is-off')) return false;
+        const outputs = [...panel.querySelectorAll('.lm-face-main output')];
+        const levels = outputs.map(el => parseInt(el.textContent, 10));
+        if (levels.length !== 6 || !levels.every(Number.isFinite)
+            || !levels.some(v => v > 0)) return false;
+        if (previous && (document.querySelector('#camClock').value === '00:00.0'
+            || previous.every((v, i) => v === levels[i]))) return false;
+        return levels;
+    }""", arg=previous, timeout=30000).json_value()
+
+
+def check_face_modes(page):
+    page.click("#modeFace")
+    check_face(page)
+    for mode, stage in [("#mode2", "#flat"), ("#mode3", "#stage")]:
+        page.click(mode)
+        page.wait_for_selector(mode + '[aria-pressed="true"]')
+        page.wait_for_selector(stage)
+        assert page.locator("#faceDemo").is_hidden()
+    page.click("#modeFace")
+    return check_face(page)
+
+
+def check_face_playback(page, frames):
+    # Seek to a recorded expression rather than assuming a face was visible
+    # at the first frame or at the arbitrary end of the playback test.
+    featured = ("eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft",
+                "mouthSmileRight", "jawOpen", "browInnerUp")
+    frame = max(frames[1:-1], key=lambda f: sum(f["face"].get(k, 0) for k in featured))
+    assert len(frame["face"]) == 51 and max(frame["face"].values()) > 0
+    page.locator("#time").evaluate("""(timeline, target) => {
+        timeline.value = target;
+        timeline.dispatchEvent(new Event('input', {bubbles:true}));
+    }""", frame["time"])
+    page.wait_for_function("() => !document.querySelector('#video').seeking")
+    check_face(page)
+    page.click("#faceDemo .lm-face-top button")
+    page.wait_for_selector("#faceDemo .lm-face-list")
+    # Compare every named channel to the exported pose to catch stale or
+    # misaligned playback. The UI displays rounded integer percentages.
+    page.wait_for_function("""face => {
+        const rows = [...document.querySelectorAll('#faceDemo .lm-face-list .lm-face-metric')];
+        return rows.length === 51 && rows.every(row => {
+            const name = row.querySelector('small').textContent;
+            return row.querySelector('output').textContent === Math.round(face[name]*100)+'%';
+        });
+    }""", arg=frame["face"])
+    search = page.locator("#faceDemo input")
+    search.fill("jawOpen")
+    assert page.locator("#faceDemo .lm-face-list .lm-face-metric:visible").count() == 1
+    search.press("Escape")
+    check_face(page)
+    page.click("#mode3")
+
+
 def check_playback(page):
     page.wait_for_function("""() => {
         const v = document.querySelector('#video');
@@ -179,8 +240,11 @@ def smoke(video, chromium):
         page.click("#rates button:first-child")
         check_permissions(page)
         stream = connect(page)
+        live_levels = check_face_modes(page)
         page.click("#record")
+        page.wait_for_selector("#camBadge.recording")
         start = page.locator("#cameraFeed").evaluate("v => v.currentTime")
+        check_face(page, previous=live_levels)
         page.wait_for_function(
             "t => document.querySelector('#cameraFeed').currentTime >= t+3", arg=start)
         page.click("#stopRecord")
@@ -203,6 +267,8 @@ def smoke(video, chromium):
         assert all(a["time"] < b["time"] for a, b in zip(frames, frames[1:]))
         assert abs(flat["duration"] - duration) < .5, (flat["duration"], duration)
         assert any("LeftArm" in f["angles"] for f in frames)
+        check_face_playback(page, frames)
+        print("Face preview, switching, recording and 51 playback channels OK")
         print(f"Playback {duration:.2f} s, {len(frames)} frames, {len(channels)} GLB channels")
 
         page.click("#cameraMode")

@@ -35,9 +35,10 @@ const bundle = await build({...js,entryPoints:['src/app.js'],
   define:{__LIVE_WORKER__:JSON.stringify(worker.outputFiles[0].text)}});
 const read = f => fs.readFile(f,'utf8');
 const page = (await read('src/template.html'))
+  .replace('<!--EDITOR-->',await read('src/editor.html'))
   .replace('/*DATA*/',()=>JSON.stringify(assets))
   .replace('/*JS*/',()=>bundle.outputFiles[0].text.replaceAll(/<\/script/gi,'<\\/script'));
-const styles = await read('src/style.css');
+const styles = await read('src/style.css') + await read('src/editor.css');
 const notices = await Promise.all(['licenses/three.txt','licenses/Apache-2.0.txt'].map(read));
 await fs.writeFile('dist/LocalMoCap.html', page.replace('/*CSS*/',()=>styles)
   .replace('<!--LICENSES-->',()=>notices.join('\n').replaceAll('&','&amp;').replaceAll('<','&lt;')));

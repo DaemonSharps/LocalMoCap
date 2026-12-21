@@ -111,7 +111,7 @@ main{padding-top:1.6vw;padding-bottom:1.6vw}
 .actorBar p{font-size:12px}
 #addActor{margin-left:auto;flex-shrink:0;height:35px;font-size:13px}
 #removeActor{margin-left:0}
-.modes,nav,.downloads,#colors,.mapButtons{display:flex;gap:6px;align-items:center}
+.modes,nav,.downloads,#colors{display:flex;gap:6px;align-items:center}
 nav{padding:0 12px;border-bottom:1px solid var(--line)}
 nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--sub);border-radius:0;height:51px;flex:1;padding:0 6px}
 nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
@@ -135,15 +135,7 @@ input[type=color]{background:transparent;border:0;padding:0;width:38px;cursor:po
 .bottom{padding:15px 20px 20px;gap:10px}
 .downloads button{flex:1;padding:0 5px}
 #status{font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
-#mapping{width:min(600px,95vw);max-width:95vw}
-#pairs{max-height:51vh;overflow-y:auto;margin:15px 0;border-block:1px solid var(--line);padding:10px 12px 14px 0}
-#pairs details{margin-top:0}
-#pairs label{font-size:13px;margin:6px 0;gap:16px}
-#pairs select{width:55%}
-#pairs summary{font-weight:bold;padding:7px 0}
-.mapButtons{justify-content:space-between}
-#mapError,.error{color:#ffa799}
-#mapError:empty{display:none}
+.error{color:#ffa799}
 @media(min-width:901px) and (max-height:800px){
   header{height:58px}
   main{min-height:max(635px,calc(100dvh - 58px));padding-block:14px}
@@ -203,4 +195,15 @@ kbd{font:12px Consolas,monospace;border:1px solid currentColor;opacity:.7;paddin
   #camTools select{flex-basis:100%}
   .source .modes button{font-size:12px}
   #camSetup{inset:10px}
+}
+
+#faceDemo{position:absolute;inset:0}
+#layerPanel #profileInfo{font-size:12px;color:var(--accent)}
+#profileInfo:empty{display:none}
+@media (max-width:1150px){
+  .panes article+article h2{padding:0 10px;gap:4px}
+  .panes article+article .modes button{padding-inline:7px}
+}
+@media (max-width:1020px){
+  .panes article+article h2>svg{display:none}
 }

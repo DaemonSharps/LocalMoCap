@@ -1,13 +1,13 @@
-import {makeRig} from './rig.js';
-import {FACE_NAMES} from './face.js';
+import {autoMap} from './automap.js';
+import {editProfile} from './editor.js';
+import {fromSuggestions,optionsFor,recall,remember} from './profiles.js';
 import {bakeCharacter,loadCharacter,exportCharacter} from './retarget.js';
 
 const $ = id=> document.getElementById(id);
-const names = makeRig().map(b=>b.name).filter(n=>!n.endsWith('_End') && !n.endsWith('4'));
 const count = m=>Object.values(m).filter(Boolean).length;
 
-export function layers(view, refresh, setLoading, status) {
-  let actor, mapping, faceMap, baked, pairs;
+export function layers(view, refresh, setLoading, status,pause) {
+  let actor, profile, bindings, baked;
   function showPanel(layer) {
     $('layerPanel').hidden=!layer;
     $('capturePanel').hidden=layer;
@@ -26,21 +26,26 @@ export function layers(view, refresh, setLoading, status) {
 
   function actorInfo(){
     $('actorInfo').textContent=actor
-      ? 'Кости · '+count(mapping)+'   Морфы · '+count(faceMap)+'   Клипы · '+actor.animations.length
+      ? 'Связи · '+profile.links.length+'   Морфы · '+count(profile.faceMap)+'   Клипы · '+actor.animations.length
       : '65 костей · 8 каналов мимики';
   }
   function change(next,filename) {
     const old=actor;
     view?.setModel(next?.scene);
     actor=next;
-    baked=null;
+    profile=bindings=baked=null;
     $('actorTitle').textContent=filename || 'Встроенный манекен';
     $('removeActor').hidden=$('actorOptions').hidden=!actor;
     $('noActor').hidden=!!actor;
     $('base').replaceChildren(new Option('Исходная поза','-1'));
     if(actor) {
-      mapping={...actor.mapping};
-      faceMap={...actor.faceMap};
+      const saved=recall(actor);
+      profile=saved || fromSuggestions(actor,autoMap(actor));
+      bindings=optionsFor(profile);
+      const proposed=profile.links.filter(l=>l.suggested).length;
+      $('profileInfo').textContent=saved?'Загружен профиль этого скелета.':
+        proposed?'Предложено по расположению · '+proposed+'. Проверьте привязки.':'';
+
       actor.animations.forEach((clip,i)=>$('base').add(new Option(clip.name || 'Клип '+(i+1),i)));
       $('base').value=actor.animations.length?'0':'-1';
       $('mask').value=actor.boneNames.length?'all':'face';
@@ -75,54 +80,19 @@ export function layers(view, refresh, setLoading, status) {
   };
   $('removeActor').onclick=()=>change(null);
 
-  function showMap(auto) {
-    pairs=[];
-    $('pairs').replaceChildren();
-    $('mapError').textContent='';
-    function section(title,list,targets,values,type) {
-      if(!targets.length) return;
-      const node=document.createElement('details');
-      const heading=document.createElement('summary');
-      heading.textContent=title;
-      node.append(heading);
-      node.open=!pairs.length;
-      const template=document.createElement('select');
-      for(const name of ['',...targets]) template.add(new Option(name||'—',name));
-      for(const key of list) {
-        const label=document.createElement('label');
-        const select=template.cloneNode(true);
-        select.value=values[key] || '';
-        label.append(key,select);
-        node.append(label);
-        pairs.push({key,select,type});
-      }
-      $('pairs').append(node);
-    }
-    const body=auto?actor.mapping:mapping;
-    const face=auto?actor.faceMap:faceMap;
-    section('Тело', names.filter(n=>!/[123]$/.test(n)||n.startsWith('Spine')),actor.boneNames,body,'body');
-    section('Пальцы', names.filter(n=>/Hand.+[123]$/.test(n)),actor.boneNames,body,'body');
-    section('Мимика',FACE_NAMES,actor.morphNames,face,'face');
+  function layerOptions() {
+    return {baseIndex:Number($('base').value),weight:+$('weight').value/100,mask:$('mask').value};
   }
   $('editMap').onclick=()=>{
-    showMap(false);
-    $('mapping').showModal();
-  };
-  $('autoMap').onclick=()=>showMap(true);
-  $('applyMap').onclick=()=>{
-    const result={body:{},face:{}};
-    for(const {key,select,type} of pairs) {
-      if(select.value && Object.values(result[type]).includes(select.value)){
-        $('mapError').textContent='Повторная привязка к '+select.value+'. Выберите один источник.';
-        return;
-      }
-      result[type][key]=select.value;
-    }
-    mapping=result.body;
-    faceMap=result.face;
-    $('mapping').close();
-    actorInfo();
-    refresh();
+    pause();
+    editProfile(actor,profile,layerOptions(),next=>{
+      profile=next;
+      bindings=optionsFor(profile);
+      $('profileInfo').textContent=remember(profile)?'Профиль сохранён в этом браузере.':
+        'Профиль доступен до закрытия страницы. Скачайте JSON для повторного использования.';
+      actorInfo();
+      refresh();
+    });
   };
   return {
     load,
@@ -132,7 +102,7 @@ export function layers(view, refresh, setLoading, status) {
       if (!actor) return null;
       return {
         actor, base:actor.animations[Number($('base').value)],
-        mapping,faceMap,weight:Number($('weight').value)/100,mask:$('mask').value
+        ...bindings,...layerOptions()
       };
     },
     apply(solution,options) {
@@ -144,12 +114,11 @@ export function layers(view, refresh, setLoading, status) {
       const baseIndex=Number($('base').value);
       const base=actor.animations[baseIndex];
       let note=base?'Сохранятся базовый клип и новая анимация.':'Смешивание с исходной позой.';
-      if(!count(faceMap)) note+=' У модели нет привязанных морфов лица.';
+      if(!count(profile.faceMap)) note+=' У модели нет привязанных морфов лица.';
       if(solution) {
         try {
           baked=bakeCharacter(actor,solution,{
-            baseIndex,weight:+$('weight').value/100,mask:$('mask').value,
-            mapping,faceMap,travel:options.travel
+            ...bindings,...layerOptions(),travel:options.travel
           });
         } catch(e){
           note=e.message;
